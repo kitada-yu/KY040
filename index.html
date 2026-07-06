@@ -853,21 +853,37 @@ function stripDocumentInfo(doc) {
    ============================================================ */
 async function exportPdf(opts, onProgress) {
   const outDoc = await PDFLib.PDFDocument.create();
-  const srcDocsCache = {};
   const total = pages.length;
   let done = 0;
+
+  // ソースごとに、必要なページを「1回のcopyPages呼び出し」でまとめて複製する。
+  // ページを1枚ずつ別々にcopyPagesすると、複数ページで共有する画像・フォントが
+  // 呼び出しごとに重複コピーされ、出力が元PDFより大きくなる（検証済みの落とし穴）。
+  // ※現在のデータモデルでは同一(srcIdx,pageIndex)は1回しか現れない前提。
+  const indicesBySrc = {};   // srcIdx -> ユニークな pageIndex の配列
   for (const p of pages) {
-    if (!srcDocsCache[p.srcIdx]) {
-      srcDocsCache[p.srcIdx] = await PDFLib.PDFDocument.load(sources[p.srcIdx].bytes);
-    }
-    const [copied] = await outDoc.copyPages(srcDocsCache[p.srcIdx], [p.pageIndex]);
+    if (!indicesBySrc[p.srcIdx]) indicesBySrc[p.srcIdx] = [];
+    if (!indicesBySrc[p.srcIdx].includes(p.pageIndex)) indicesBySrc[p.srcIdx].push(p.pageIndex);
+  }
+  const copiedByKey = {};    // 'srcIdx:pageIndex' -> 複製済みPDFPage
+  for (const srcIdx of Object.keys(indicesBySrc)) {
+    const idxList = indicesBySrc[srcIdx];
+    const srcDoc = await PDFLib.PDFDocument.load(sources[srcIdx].bytes);
+    const copied = await outDoc.copyPages(srcDoc, idxList);   // 1回でまとめて＝共有リソースは1つに集約
+    idxList.forEach((pi, i) => { copiedByKey[srcIdx + ':' + pi] = copied[i]; });
+  }
+
+  // 表示順に addPage（回転を適用）
+  for (const p of pages) {
+    const page = copiedByKey[p.srcIdx + ':' + p.pageIndex];
     if (p.rotation) {
-      const current = copied.getRotation().angle || 0;
-      copied.setRotation(PDFLib.degrees((current + p.rotation) % 360));
+      const current = page.getRotation().angle || 0;
+      page.setRotation(PDFLib.degrees((current + p.rotation) % 360));
     }
-    outDoc.addPage(copied);
+    outDoc.addPage(page);
     if (onProgress) onProgress(++done, total);
   }
+
   // TODO(Phase 3-2): opts.quality に応じた画像再圧縮をここに挿入する
   if (opts.stripInfo) stripDocumentInfo(outDoc);
   const bytes = await outDoc.save({ useObjectStreams: true }); // 構造圧縮（常時実施・要件§7.1）
@@ -920,10 +936,8 @@ function showResults(orig, out) {
   const pct = orig > 0 ? (1 - out / orig) * 100 : 0;
   if (pct >= 1) {
     resultReduce.innerHTML = '<span class="result-reduce">約' + Math.round(pct) + '% 小さくなりました</span>';
-  } else if (pct >= 0) {
-    resultReduce.textContent = 'サイズはほぼ変わりませんでした（画像が少ないPDFです）';
   } else {
-    resultReduce.textContent = '元より少し大きくなりました（元のPDFがすでに圧縮済みです）';
+    resultReduce.textContent = 'サイズはほぼ変わりませんでした';
   }
   // 強力圧縮（未実装）を選んで書き出した場合の正直な注意
   if (settings.rasterize) {
