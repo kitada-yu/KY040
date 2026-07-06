@@ -852,6 +852,13 @@ function stripDocumentInfo(doc) {
    ※rasterize（強力圧縮）はPhase 3-3で別経路実装。現段階は分岐点のみ。
    ============================================================ */
 async function exportPdf(opts, onProgress) {
+  // 強力圧縮ON: 全ページを画像化する別経路（Phase 3-3）
+  if (opts.rasterize) {
+    const rd = await exportRasterized(opts, onProgress);
+    if (opts.stripInfo) stripDocumentInfo(rd);
+    return await rd.save({ useObjectStreams: true });
+  }
+
   const outDoc = await PDFLib.PDFDocument.create();
 
   // ソースごとに、必要なページを「1回のcopyPages呼び出し」でまとめて複製する。
@@ -881,13 +888,57 @@ async function exportPdf(opts, onProgress) {
     outDoc.addPage(page);
   }
 
-  // 画像の再圧縮（Phase 3-2）。強力圧縮ON時は行わない（3-3の別経路で全ページ画像化するため）
-  if (!opts.rasterize) {
-    await recompressImages(outDoc, QUALITY_PRESETS[opts.quality], onProgress);
-  }
+  // 画像の再圧縮（Phase 3-2）。rasterize時は上で早期returnするためここは通常経路のみ
+  await recompressImages(outDoc, QUALITY_PRESETS[opts.quality], onProgress);
   if (opts.stripInfo) stripDocumentInfo(outDoc);
   const bytes = await outDoc.save({ useObjectStreams: true }); // 構造圧縮（常時実施・要件§7.1）
   return bytes;
+}
+
+/* ============================================================
+   強力圧縮: ページ丸ごと画像化（Phase 3-3。copyPages経路を使わない独立経路・計画書5章）
+   - pdf.jsで各ページを描画→JPEG化→元の紙寸法で1枚画像として配置
+   - 回転はviewportに焼き込むため出力ページに setRotation はかけない（二重回転防止）
+   - 白背景を敷いて透過部分の黒潰れを防ぐ（最重要）
+   - 1ページずつ逐次処理・即時解放（要件§12）。描画失敗は元のまま複製して継続（要件§9）
+   ============================================================ */
+async function exportRasterized(opts, onProgress) {
+  const preset = QUALITY_PRESETS[opts.quality];
+  const out = await PDFLib.PDFDocument.create();
+  const total = pages.length;
+  let done = 0;
+  for (const p of pages) {
+    const src = sources[p.srcIdx];
+    try {
+      const page = await src.pdfjsDoc.getPage(p.pageIndex + 1);
+      const rotation = (page.rotate + p.rotation) % 360;            // 元PDFの回転＋ユーザー回転
+      const base = page.getViewport({ scale: 1, rotation });        // ポイント単位（回転込み）の寸法
+      let scale = preset.maxLongEdge / Math.max(base.width, base.height);
+      const MAX_AREA = 16000000;                                    // iOS SafariのCanvas面積上限対策
+      scale = Math.min(scale, Math.sqrt(MAX_AREA / (base.width * base.height)));
+      const vp = page.getViewport({ scale, rotation });
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(vp.width);
+      canvas.height = Math.round(vp.height);
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height); // 透過→黒潰れ防止
+      await page.render({ canvasContext: ctx, viewport: vp }).promise;
+      const blob = await new Promise(r => canvas.toBlob(r, 'image/jpeg', preset.jpegQuality));
+      const jpg = await out.embedJpg(new Uint8Array(await blob.arrayBuffer()));
+      const newPage = out.addPage([base.width, base.height]);       // 紙寸法は元ページ（回転込み）を維持
+      newPage.drawImage(jpg, { x: 0, y: 0, width: base.width, height: base.height });
+      canvas.width = 0; canvas.height = 0;                          // 即時解放
+    } catch (e) {
+      // 描画失敗ページは元のまま複製して継続（要件§9）
+      console.warn('ページ画像化スキップ（元のまま複製）:', e);
+      const fb = await PDFLib.PDFDocument.load(src.bytes.slice());
+      const [copied] = await out.copyPages(fb, [p.pageIndex]);
+      if (p.rotation) copied.setRotation(PDFLib.degrees(((copied.getRotation().angle || 0) + p.rotation) % 360));
+      out.addPage(copied);
+    }
+    if (onProgress) onProgress(++done, total);
+  }
+  return out;
 }
 
 /* ============================================================
@@ -1001,16 +1052,12 @@ function showResults(orig, out) {
   const pct = orig > 0 ? (1 - out / orig) * 100 : 0;
   if (pct >= 1) {
     resultReduce.innerHTML = '<span class="result-reduce">約' + Math.round(pct) + '% 小さくなりました</span>';
-  } else {
+  } else if (pct >= -2) {
     resultReduce.textContent = 'サイズはほぼ変わりませんでした';
-  }
-  // 強力圧縮（未実装）を選んで書き出した場合の正直な注意
-  if (settings.rasterize) {
-    rasterNote.textContent = '※「強力圧縮：ページを画像化」はこの段階では未対応のため、通常の圧縮で書き出しました';
-    rasterNote.hidden = false;
   } else {
-    rasterNote.hidden = true;
+    resultReduce.textContent = '元より大きくなりました（この設定では小さくなりませんでした）';
   }
+  rasterNote.hidden = true; // 強力圧縮はPhase 3-3で実装済み（未対応注記は不要）
   filenameInput.value = lastExport.name;
   // プレビューは折りたたみ・未生成に戻す
   previewGrid.innerHTML = '';
