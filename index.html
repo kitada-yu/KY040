@@ -58,7 +58,7 @@
   /* ページグリッド */
   #grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
     gap: 12px;
     margin: 1.25rem 0 1.5rem;
   }
@@ -92,19 +92,20 @@
     font-size: 11px; line-height: 1; padding: 3px 7px; border-radius: 999px;
   }
   .card-foot {
-    display: flex; align-items: center; justify-content: space-between; gap: 4px;
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 4px; flex-wrap: wrap; row-gap: 4px;
   }
-  .btn-group { display: inline-flex; gap: 4px; }
+  .btn-group { display: inline-flex; gap: 3px; }
 
   .icon-btn {
     display: inline-flex; align-items: center; justify-content: center;
-    width: 30px; height: 30px; padding: 0;
+    width: 28px; height: 28px; padding: 0; flex: none;
     border: 0.5px solid var(--border-strong); border-radius: 6px;
     background: var(--surface-2); color: var(--text-secondary);
   }
   .icon-btn:hover:not(:disabled) { background: var(--surface-1); color: var(--text-primary); }
   .icon-btn:disabled { opacity: 0.3; }
-  .icon-btn svg { width: 16px; height: 16px; }
+  .icon-btn svg { width: 15px; height: 15px; }
 
   .drag-handle {
     touch-action: none; cursor: grab; color: var(--text-muted);
