@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PDF内部解析ツール（Phase 3-2 実データ調査ゲート）</title>
+<style>
+  :root {
+    --surface-1: #f7f7f5; --surface-2: #ffffff;
+    --border: #e3e2de; --border-strong: #c9c7c0;
+    --text-primary: #1a1a18; --text-secondary: #5f5e5a; --text-muted: #8a8880;
+    --accent: #3a6ea5; --accent-strong: #33608f;
+    --ok: #3f7d52; --skip: #9a5b2d; --radius: 8px;
+  }
+  * { box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif;
+    background: var(--surface-1); color: var(--text-primary);
+    max-width: 960px; margin: 0 auto; padding: 1.5rem 1rem 3rem;
+  }
+  h1 { font-size: 18px; font-weight: 600; margin: 0 0 .35rem; }
+  .subtitle { font-size: 13px; color: var(--text-secondary); margin: 0 0 1.25rem; line-height: 1.6; }
+  .file-label {
+    display: inline-flex; align-items: center; gap: 8px; padding: 9px 16px;
+    border: 0.5px solid var(--accent); border-radius: var(--radius);
+    background: var(--accent); color: #fff; cursor: pointer; font-size: 14px; font-weight: 500;
+  }
+  .file-label:hover { background: var(--accent-strong); }
+  .hint { font-size: 12.5px; color: var(--text-muted); margin: .5rem 0 1.25rem; }
+
+  .file-block { background: var(--surface-2); border: 0.5px solid var(--border); border-radius: var(--radius); padding: 1rem 1.1rem; margin-bottom: 1.25rem; }
+  .file-name { font-size: 15px; font-weight: 600; margin: 0 0 .2rem; word-break: break-all; }
+  .file-err { color: #8a2b22; font-size: 13px; }
+
+  .summary { display: flex; flex-wrap: wrap; gap: 8px 20px; font-size: 13px; color: var(--text-secondary); margin: .6rem 0 1rem; }
+  .summary b { color: var(--text-primary); font-weight: 600; }
+
+  .table-scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+  th, td { border: 0.5px solid var(--border); padding: 6px 8px; text-align: left; white-space: nowrap; }
+  th { background: var(--surface-1); color: var(--text-secondary); font-weight: 600; }
+  td.verdict-ok { color: var(--ok); font-weight: 600; }
+  td.verdict-skip { color: var(--skip); font-weight: 600; }
+
+  .filters-breakdown { font-size: 12.5px; color: var(--text-secondary); margin: .9rem 0 .3rem; line-height: 1.6; }
+  .filters-breakdown b { color: var(--text-primary); }
+
+  .json-head { display: flex; align-items: center; gap: 12px; margin: 1rem 0 .4rem; }
+  .json-head h3 { font-size: 13px; font-weight: 600; color: var(--text-secondary); margin: 0; }
+  .copy-btn { font-family: inherit; font-size: 12px; padding: 5px 10px; border: 0.5px solid var(--border-strong); border-radius: 6px; background: var(--surface-2); cursor: pointer; }
+  .copy-btn:hover { background: var(--surface-1); }
+  pre { background: #1e1e1c; color: #e8e6df; padding: .8rem 1rem; border-radius: 6px; overflow-x: auto; font-size: 12px; line-height: 1.45; margin: 0; }
+</style>
+</head>
+<body>
+<h1>PDF内部解析ツール</h1>
+<p class="subtitle">
+  Phase 3-2の実データ調査ゲート（要件§7.3）用。PDFの画像オブジェクト構成（形式・サイズ・透過・色空間）と、
+  文書情報(/Info)・メタデータ(/Metadata)の有無を解析します。<strong>ファイルは端末外に送信されません</strong>（全てブラウザ内処理）。
+</p>
+
+<label class="file-label">
+  <span>PDFを選択（複数可）</span>
+  <input type="file" id="fileInput" accept="application/pdf" multiple style="display:none;">
+</label>
+<div class="hint">Canvaで書き出した実際のお便りPDFを選ぶと、再圧縮の効きめを事前に見積もれます。</div>
+
+<div id="output"></div>
+
+<script src="../lib/pdf-lib.min.js"></script>
+<script>
+'use strict';
+const { PDFDocument, PDFRawStream, PDFName, PDFArray, PDFRef, PDFBool } = PDFLib;
+const N = PDFName.of;
+const output = document.getElementById('output');
+
+document.getElementById('fileInput').addEventListener('change', async (e) => {
+  const files = Array.from(e.target.files);
+  output.innerHTML = '';
+  for (const file of files) {
+    const block = document.createElement('div');
+    block.className = 'file-block';
+    block.innerHTML = '<div class="file-name">' + esc(file.name) + '</div><div class="file-err">解析中…</div>';
+    output.appendChild(block);
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const result = await analyze(bytes);
+      renderBlock(block, file.name, result);
+    } catch (err) {
+      console.error(err);
+      block.innerHTML = '<div class="file-name">' + esc(file.name) + '</div>' +
+        '<div class="file-err">解析できませんでした（パスワード保護・破損の可能性）: ' + esc(err.message) + '</div>';
+    }
+  }
+  e.target.value = '';
+});
+
+// 画像を再圧縮対象/スキップに分類（要件§7.2）
+function classify(img) {
+  if (img.hasSMask || img.hasMask || img.imageMask) return { v: 'skip', why: '透過（SMask/Mask/ImageMask）→保護スキップ' };
+  const pureDct = img.filters.length === 1 && img.filters[0] === 'DCTDecode';
+  if (pureDct) return { v: 'ok', why: 'DCTDecode単体→v1の再圧縮対象' };
+  if (img.filters.includes('FlateDecode')) return { v: 'skip', why: 'FlateDecode→v1は原則スキップ（強力圧縮で対応）' };
+  return { v: 'skip', why: 'その他形式→スキップ' };
+}
+
+async function analyze(bytes) {
+  const doc = await PDFDocument.load(bytes, { ignoreEncryption: false });
+  const images = [];
+  let imageBytes = 0;
+  for (const [ref, obj] of doc.context.enumerateIndirectObjects()) {
+    if (!(obj instanceof PDFRawStream)) continue;
+    const d = obj.dict;
+    if (d.get(N('Subtype')) !== N('Image')) continue;
+    const resolve = v => (v instanceof PDFRef) ? doc.context.lookup(v) : v;
+    const filterVal = resolve(d.get(N('Filter')));
+    let filters = [];
+    if (filterVal instanceof PDFArray) filters = filterVal.asArray().map(x => nameStr(resolve(x)));
+    else if (filterVal) filters = [nameStr(filterVal)];
+    const len = obj.getContents ? obj.getContents().length : 0;
+    imageBytes += len;
+    const img = {
+      ref: ref.toString(),
+      width: numOr(d.get(N('Width'))),
+      height: numOr(d.get(N('Height'))),
+      filters,
+      colorSpace: csStr(resolve(d.get(N('ColorSpace')))),
+      bitsPerComponent: numOr(d.get(N('BitsPerComponent'))),
+      hasSMask: d.has(N('SMask')),
+      hasMask: d.has(N('Mask')),
+      imageMask: d.get(N('ImageMask')) === PDFBool.True,
+      bytes: len,
+    };
+    img.verdict = classify(img);
+    images.push(img);
+  }
+  // フィルター種別ごとの内訳
+  const breakdown = {};
+  for (const im of images) {
+    const key = im.filters.join('+') || '(none)';
+    if (!breakdown[key]) breakdown[key] = { count: 0, bytes: 0 };
+    breakdown[key].count++; breakdown[key].bytes += im.bytes;
+  }
+  const s = new TextDecoder('latin1').decode(bytes);
+  return {
+    fileSize: bytes.length,
+    pageCount: doc.getPageCount(),
+    imageCount: images.length,
+    imageBytes,
+    imagePct: bytes.length ? Math.round(100 * imageBytes / bytes.length) : 0,
+    recompressableBytes: images.filter(i => i.verdict.v === 'ok').reduce((a, b) => a + b.bytes, 0),
+    hasInfo: /\/Info\s+\d+\s+\d+\s+R/.test(s),
+    hasMetadata: /\/Metadata\s+\d+\s+\d+\s+R/.test(s),
+    filterBreakdown: breakdown,
+    images,
+  };
+}
+
+function renderBlock(block, name, r) {
+  const rows = r.images.map(im =>
+    '<tr>' +
+    '<td>' + esc(im.ref) + '</td>' +
+    '<td>' + im.width + '×' + im.height + '</td>' +
+    '<td>' + esc(im.filters.join(', ') || '-') + '</td>' +
+    '<td>' + esc(im.colorSpace || '-') + '</td>' +
+    '<td>' + (im.bitsPerComponent ?? '-') + '</td>' +
+    '<td>' + (im.hasSMask ? 'SMask ' : '') + (im.hasMask ? 'Mask ' : '') + (im.imageMask ? 'ImageMask' : '') + (!im.hasSMask && !im.hasMask && !im.imageMask ? '-' : '') + '</td>' +
+    '<td>' + fmt(im.bytes) + '</td>' +
+    '<td class="verdict-' + im.verdict.v + '">' + (im.verdict.v === 'ok' ? '再圧縮対象' : 'スキップ') + '</td>' +
+    '<td>' + esc(im.verdict.why) + '</td>' +
+    '</tr>'
+  ).join('');
+
+  const bd = Object.entries(r.filterBreakdown)
+    .map(([k, v]) => esc(k) + ': ' + v.count + '個 / ' + fmt(v.bytes))
+    .join(' ｜ ') || '（画像なし）';
+
+  block.innerHTML =
+    '<div class="file-name">' + esc(name) + '</div>' +
+    '<div class="summary">' +
+      '<span>ファイルサイズ: <b>' + fmt(r.fileSize) + '</b></span>' +
+      '<span>ページ数: <b>' + r.pageCount + '</b></span>' +
+      '<span>画像数: <b>' + r.imageCount + '</b></span>' +
+      '<span>画像合計: <b>' + fmt(r.imageBytes) + '（' + r.imagePct + '%）</b></span>' +
+      '<span>うち再圧縮対象: <b>' + fmt(r.recompressableBytes) + '</b></span>' +
+      '<span>/Info: <b>' + (r.hasInfo ? 'あり' : 'なし') + '</b></span>' +
+      '<span>/Metadata(XMP): <b>' + (r.hasMetadata ? 'あり' : 'なし') + '</b></span>' +
+    '</div>' +
+    '<div class="filters-breakdown"><b>フィルター内訳:</b> ' + bd + '</div>' +
+    (r.imageCount
+      ? '<div class="table-scroll"><table><thead><tr>' +
+          '<th>obj</th><th>W×H</th><th>Filter</th><th>ColorSpace</th><th>bpc</th><th>透過</th><th>bytes</th><th>判定</th><th>理由</th>' +
+        '</tr></thead><tbody>' + rows + '</tbody></table></div>'
+      : '<div class="filters-breakdown">画像オブジェクトはありません（テキスト/ベクター主体のPDF）。</div>') +
+    '<div class="json-head"><h3>コピー可能なJSON</h3><button type="button" class="copy-btn">コピー</button></div>' +
+    '<pre>' + esc(JSON.stringify(r, null, 2)) + '</pre>';
+
+  const pre = block.querySelector('pre');
+  block.querySelector('.copy-btn').addEventListener('click', (ev) => {
+    navigator.clipboard.writeText(pre.textContent).then(() => {
+      ev.target.textContent = 'コピーしました';
+      setTimeout(() => { ev.target.textContent = 'コピー'; }, 1500);
+    });
+  });
+}
+
+/* --- ユーティリティ --- */
+function nameStr(v) { return v ? String(v).replace(/^\//, '') : ''; }        // '/DCTDecode' → 'DCTDecode'
+function csStr(v) {
+  if (!v) return '';
+  if (v instanceof PDFArray) return v.asArray().map(x => nameStr(x)).join(' ');
+  return nameStr(v);
+}
+function numOr(v) { return (v && v.asNumber) ? v.asNumber() : (v != null ? String(v) : null); }
+function fmt(b) {
+  if (b == null) return '-';
+  if (b < 1024) return b + ' B';
+  if (b < 1024 * 1024) return (b / 1024).toFixed(1) + ' KB';
+  return (b / 1024 / 1024).toFixed(2) + ' MB';
+}
+function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c])); }
+</script>
+</body>
+</html>
