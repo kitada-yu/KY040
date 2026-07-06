@@ -853,8 +853,6 @@ function stripDocumentInfo(doc) {
    ============================================================ */
 async function exportPdf(opts, onProgress) {
   const outDoc = await PDFLib.PDFDocument.create();
-  const total = pages.length;
-  let done = 0;
 
   // ソースごとに、必要なページを「1回のcopyPages呼び出し」でまとめて複製する。
   // ページを1枚ずつ別々にcopyPagesすると、複数ページで共有する画像・フォントが
@@ -881,20 +879,87 @@ async function exportPdf(opts, onProgress) {
       page.setRotation(PDFLib.degrees((current + p.rotation) % 360));
     }
     outDoc.addPage(page);
-    if (onProgress) onProgress(++done, total);
   }
 
-  // TODO(Phase 3-2): opts.quality に応じた画像再圧縮をここに挿入する
+  // 画像の再圧縮（Phase 3-2）。強力圧縮ON時は行わない（3-3の別経路で全ページ画像化するため）
+  if (!opts.rasterize) {
+    await recompressImages(outDoc, QUALITY_PRESETS[opts.quality], onProgress);
+  }
   if (opts.stripInfo) stripDocumentInfo(outDoc);
   const bytes = await outDoc.save({ useObjectStreams: true }); // 構造圧縮（常時実施・要件§7.1）
   return bytes;
+}
+
+/* ============================================================
+   画像の再圧縮（Phase 3-2。DCTDecode=JPEGのみ。透過・非DCTはスキップ・要件§7.2）
+   ============================================================ */
+function isPureDct(filter) {
+  const N = PDFLib.PDFName.of;
+  if (filter === N('DCTDecode')) return true;   // PDFName.of は同一インスタンスを返すため === で可
+  return filter instanceof PDFLib.PDFArray
+      && filter.size() === 1 && filter.get(0) === N('DCTDecode');
+}
+
+function collectImageTargets(doc) {
+  const N = PDFLib.PDFName.of;
+  const targets = [];
+  for (const [ref, obj] of doc.context.enumerateIndirectObjects()) {
+    if (!(obj instanceof PDFLib.PDFRawStream)) continue;
+    const d = obj.dict;
+    if (d.get(N('Subtype')) !== N('Image')) continue;
+    if (d.has(N('SMask')) || d.has(N('Mask'))) continue;           // 透過保護: 無条件スキップ
+    if (d.get(N('ImageMask')) === PDFLib.PDFBool.True) continue;   // ステンシルマスクは対象外
+    if (!isPureDct(d.get(N('Filter')))) continue;                  // v1はDCTDecodeのみ
+    targets.push([ref, obj]);
+  }
+  return targets;
+}
+
+async function recompressImages(doc, preset, onProgress) {
+  const targets = collectImageTargets(doc);
+  let done = 0;
+  for (const [ref, stream] of targets) {
+    let bmp = null, canvas = null;
+    try {
+      const orig = stream.getContents();                           // Filter適用前の生バイト＝JPEGそのもの
+      bmp = await createImageBitmap(new Blob([orig], { type: 'image/jpeg' }));
+      const ratio = Math.min(1, preset.maxLongEdge / Math.max(bmp.width, bmp.height));
+      const w = Math.max(1, Math.round(bmp.width * ratio));
+      const h = Math.max(1, Math.round(bmp.height * ratio));
+      canvas = document.createElement('canvas');                   // 最初から縮小サイズで作る（iOSのCanvas面積対策）
+      canvas.width = w; canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, h);            // JPEGは透過なし。下地を白に
+      ctx.drawImage(bmp, 0, 0, w, h);
+      const blob = await new Promise(r => canvas.toBlob(r, 'image/jpeg', preset.jpegQuality));
+      const next = new Uint8Array(await blob.arrayBuffer());
+      if (next.length < orig.length) {                             // 縮まなければ元のまま（要件§7.2・無駄な劣化を避ける）
+        const newStream = doc.context.stream(next, {
+          Type: 'XObject', Subtype: 'Image',
+          Width: w, Height: h,
+          ColorSpace: 'DeviceRGB', BitsPerComponent: 8, Filter: 'DCTDecode',
+        });
+        doc.context.assign(ref, newStream);                        // 新しい辞書で丸ごと置換（/DecodeParms等の残骸も消える）
+      }
+    } catch (e) {
+      // 当該画像のみ元のまま残し継続（要件§9）。例: CMYK JPEGはブラウザでデコード不可のことがある
+      console.warn('画像再圧縮スキップ:', e);
+    } finally {
+      if (bmp) bmp.close();                                        // 逐次処理・即時解放（要件§12）
+      if (canvas) { canvas.width = 0; canvas.height = 0; }
+      if (onProgress) onProgress(++done, targets.length);
+    }
+  }
 }
 
 exportBtn.addEventListener('click', async () => {
   if (!pages.length) return;
   exportBtn.disabled = true;
   results.hidden = true;
-  showProgress(0, pages.length);
+  // 初期は不定状態（画像枚数が確定してから recompressImages が「n/m枚処理中」に更新する）
+  progressWrap.hidden = false;
+  progressBar.style.width = '8%';
+  progressText.textContent = '書き出し中…';
   try {
     const origTotal = sources.reduce((s, x) => s + x.bytes.length, 0);
     const bytes = await exportPdf(settings, (d, t) => showProgress(d, t));
