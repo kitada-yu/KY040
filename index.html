@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>PDFページ編集ツール</title>
+<title>PDF編集・圧縮ツール</title>
 <style>
   :root {
     --surface-1: #f7f7f5;
@@ -14,6 +14,15 @@
     --text-secondary: #5f5e5a;
     --text-muted: #8a8880;
     --accent: #3a6ea5;
+    --accent-strong: #33608f;
+    --tip-lose: #9a5b2d;   /* 犠牲になるもの（琥珀） */
+    --tip-keep: #3f7d52;   /* 犠牲にならないもの（緑） */
+    --warn-bg: #fdf6e3;
+    --warn-border: #e6d9a8;
+    --warn-text: #7a5a12;
+    --danger-bg: #fbeceb;
+    --danger-border: #eab8b4;
+    --danger-text: #8a2b22;
     --radius: 8px;
   }
   * { box-sizing: border-box; }
@@ -39,6 +48,7 @@
   }
   button:hover:not(:disabled) { background: var(--surface-1); }
   button:disabled { cursor: default; }
+  button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
   /* ファイル追加バー */
   .toolbar { display: flex; align-items: center; gap: 12px; margin-bottom: 1rem; flex-wrap: wrap; }
@@ -54,6 +64,15 @@
     padding: 9px 14px; font-size: 13px; color: var(--text-secondary);
   }
   .status-text { font-size: 13px; color: var(--text-secondary); }
+
+  /* 上限超過バナー（要件§9） */
+  .banner {
+    border-radius: var(--radius); padding: 10px 14px; font-size: 13px;
+    line-height: 1.55; margin-bottom: 1rem;
+  }
+  .banner[hidden] { display: none; }
+  .banner.warn   { background: var(--warn-bg);   border: 0.5px solid var(--warn-border);   color: var(--warn-text); }
+  .banner.danger { background: var(--danger-bg); border: 0.5px solid var(--danger-border); color: var(--danger-text); }
 
   /* ページグリッド */
   #grid {
@@ -124,29 +143,168 @@
     border-radius: var(--radius);
   }
 
-  /* 書き出し */
-  .export-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .empty-hint {
+    border: 1px dashed var(--border-strong); border-radius: var(--radius);
+    padding: 2rem 1rem; text-align: center; color: var(--text-muted); font-size: 13px;
+    margin: 1.25rem 0 1.5rem;
+  }
+
+  /* 共通: プライマリ / アクセントボタン */
   .primary-btn {
     display: inline-flex; align-items: center; gap: 7px;
     padding: 10px 18px; font-size: 14px; font-weight: 500;
     border: 0.5px solid var(--border-strong); border-radius: var(--radius);
     background: var(--surface-2);
   }
-  .primary-btn:disabled { opacity: 0.45; }
   .primary-btn svg { width: 16px; height: 16px; }
+  .btn-accent { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .btn-accent:hover:not(:disabled) { background: var(--accent-strong); }
+  .btn-accent:disabled { opacity: 0.45; }
 
-  .empty-hint {
-    border: 1px dashed var(--border-strong); border-radius: var(--radius);
-    padding: 2rem 1rem; text-align: center; color: var(--text-muted); font-size: 13px;
-    margin: 1.25rem 0 1.5rem;
+  /* 書き出し設定 / 結果パネル */
+  .panel {
+    background: var(--surface-2); border: 0.5px solid var(--border);
+    border-radius: var(--radius); padding: 1.1rem 1.15rem 1.2rem;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.03);
+  }
+  .settings { margin-top: 1.5rem; }
+  .results  { margin-top: 1.25rem; }
+  .results[hidden] { display: none; }
+  .section-title {
+    font-size: 13px; font-weight: 600; color: var(--text-secondary);
+    letter-spacing: .02em; margin: 0 0 1rem; padding-bottom: .55rem;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .setting-row { margin-bottom: 1.15rem; }
+  .setting-row:last-of-type { margin-bottom: .6rem; }
+  .setting-label {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 12px; font-size: 14px; font-weight: 600; color: var(--text-primary);
+    min-height: 30px;
+  }
+  label.setting-label { cursor: pointer; }
+
+  /* 画質スライダー */
+  .slider-ends { display: flex; justify-content: space-between; font-size: 11px; color: var(--text-muted); margin: 8px 2px 0; }
+  input[type=range].quality {
+    width: 100%; height: 44px; -webkit-appearance: none; appearance: none;
+    background: transparent; margin: 0; cursor: pointer; display: block;
+  }
+  input[type=range].quality::-webkit-slider-runnable-track { height: 6px; border-radius: 999px; background: var(--border-strong); }
+  input[type=range].quality::-webkit-slider-thumb {
+    -webkit-appearance: none; width: 24px; height: 24px; margin-top: -9px;
+    border-radius: 50%; background: var(--accent); border: 3px solid #fff;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.3); cursor: pointer;
+  }
+  input[type=range].quality::-moz-range-track { height: 6px; border-radius: 999px; background: var(--border-strong); }
+  input[type=range].quality::-moz-range-thumb {
+    width: 24px; height: 24px; border-radius: 50%; background: var(--accent);
+    border: 3px solid #fff; box-shadow: 0 1px 3px rgba(0,0,0,0.3); cursor: pointer;
+  }
+  .slider-stops { display: flex; justify-content: space-between; margin: 2px 0 0; }
+  .slider-stops span { flex: 1; text-align: center; font-size: 12px; color: var(--text-muted); }
+  .slider-stops span:first-child { text-align: left; }
+  .slider-stops span:last-child { text-align: right; }
+  .slider-stops span.active { color: var(--accent); font-weight: 700; }
+
+  /* トグル（スイッチ型） */
+  .toggle { position: relative; display: inline-flex; align-items: center; flex: none; }
+  .toggle input {
+    position: absolute; top: 0; left: 0; width: 46px; height: 28px;
+    margin: 0; opacity: 0; cursor: pointer;
+  }
+  .toggle .track {
+    width: 46px; height: 28px; border-radius: 999px; background: var(--border-strong);
+    transition: background .15s; position: relative; flex: none; pointer-events: none;
+  }
+  .toggle .track::after {
+    content: ''; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px;
+    border-radius: 50%; background: #fff; transition: transform .15s;
+    box-shadow: 0 1px 2px rgba(0,0,0,0.25);
+  }
+  .toggle input:checked + .track { background: var(--accent); }
+  .toggle input:checked + .track::after { transform: translateX(18px); }
+  .toggle input:focus-visible + .track { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  /* tips（本ツールの中核: 常時表示） */
+  .tips {
+    border: 0.5px solid var(--border); border-left: 3px solid var(--border-strong);
+    border-radius: 6px; background: var(--surface-1);
+    padding: .7rem .85rem; margin-top: .6rem;
+  }
+  .tips.warning { background: var(--warn-bg); border-color: var(--warn-border); border-left-color: #c99a2e; }
+  .tips-row { font-size: 13px; line-height: 1.55; color: var(--text-primary); }
+  .tips-row + .tips-row { margin-top: 5px; }
+  .tips-key { font-weight: 600; color: var(--text-secondary); }
+  .tips-key::after { content: '：'; }
+  .tips-key.lose { color: var(--tip-lose); }
+  .tips-key.keep { color: var(--tip-keep); }
+  .tips-extra-warn {
+    margin-top: 8px; padding-top: 7px; border-top: 1px dashed var(--warn-border);
+    color: var(--danger-text); font-weight: 600; font-size: 12.5px; line-height: 1.5;
+  }
+
+  /* 固定注記 */
+  .footnotes { font-size: 12px; color: var(--text-muted); line-height: 1.6; margin-top: .3rem; }
+
+  /* 書き出しアクション + 進捗 */
+  .export-actions { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-top: 1.2rem; }
+  .progress-wrap { flex: 1; min-width: 150px; }
+  .progress-wrap[hidden] { display: none; }
+  .progress-track { height: 6px; border-radius: 999px; background: var(--border); overflow: hidden; }
+  .progress-bar { height: 100%; width: 0%; background: var(--accent); transition: width .2s ease; }
+  .progress-text { font-size: 12px; color: var(--text-secondary); margin-top: 5px; }
+
+  /* 書き出し結果 */
+  .result-size { font-size: 15px; font-weight: 600; }
+  .result-reduce-line { font-size: 13.5px; color: var(--text-secondary); margin-top: 4px; }
+  .result-reduce { color: var(--tip-keep); font-weight: 600; }
+  .raster-note {
+    font-size: 12.5px; color: var(--warn-text); background: var(--warn-bg);
+    border: 0.5px solid var(--warn-border); border-radius: 6px;
+    padding: 8px 10px; margin: .7rem 0 0; line-height: 1.5;
+  }
+  .raster-note[hidden] { display: none; }
+  .filename-row { display: flex; align-items: center; gap: 8px; margin: 1rem 0 .2rem; flex-wrap: wrap; }
+  .fn-label { font-size: 13px; color: var(--text-secondary); }
+  .filename-row input {
+    flex: 1; min-width: 160px; padding: 9px 12px; font: inherit; font-size: 14px;
+    border: 0.5px solid var(--border-strong); border-radius: var(--radius);
+    background: var(--surface-1); color: var(--text-primary);
+  }
+  .fn-ext { font-size: 14px; color: var(--text-muted); }
+  .results-actions { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-top: 1rem; }
+  .preview-toggle {
+    background: none; border: none; color: var(--accent); font-size: 13px;
+    padding: 6px 0; display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
+  }
+  .preview-toggle:hover { background: none; text-decoration: underline; }
+  .pv-caret { display: inline-block; transition: transform .15s; }
+  .preview-toggle[aria-expanded="true"] .pv-caret { transform: rotate(90deg); }
+  .preview-grid {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+    gap: 10px; margin-top: .9rem;
+  }
+  .preview-grid[hidden] { display: none; }
+  .preview-cell { position: relative; }
+  .preview-cell img { width: 100%; display: block; border: 0.5px solid var(--border); border-radius: 4px; }
+  .preview-num {
+    position: absolute; left: 5px; bottom: 5px; background: rgba(26,26,24,0.72);
+    color: #fff; font-size: 11px; line-height: 1; padding: 3px 7px; border-radius: 999px;
+  }
+  .preview-loading { color: var(--text-muted); font-size: 13px; padding: .5rem 0; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .toggle .track, .toggle .track::after, .progress-bar, .pv-caret, .thumb-wrap img { transition: none; }
   }
 </style>
 </head>
 <body>
 
-<h1>PDFページ編集ツール</h1>
+<h1>PDF編集・圧縮ツール</h1>
 <p class="subtitle">
-  複数のPDFを結合し、ページの並び替え・回転・削除ができます。<br>
+  複数のPDFを結合し、ページの並び替え・回転・削除ができます。最後に画質を選んでファイルを軽くできます。<br>
   スマートフォンでは <strong>≡ を長押ししてドラッグ</strong>、または <strong>▲▼ボタン</strong>で並び替えできます。
 </p>
 
@@ -163,16 +321,76 @@
   <span id="statusText" class="status-text">ファイルを選択してください（複数選択で結合できます）</span>
 </div>
 
+<div id="banner" class="banner" hidden></div>
+
 <div id="emptyHint" class="empty-hint">まだPDFが追加されていません</div>
 <div id="grid" hidden></div>
 
-<div class="export-bar">
-  <button type="button" id="downloadBtn" class="primary-btn" disabled>
-    <span class="ico" data-ico="download" aria-hidden="true"></span>
-    <span>PDFを書き出す</span>
-  </button>
-  <span id="pageCount" class="status-text"></span>
-</div>
+<!-- 書き出し設定エリア（要件§4・§7.5） -->
+<section class="panel settings" id="settingsPanel">
+  <h2 class="section-title">書き出し設定</h2>
+
+  <div class="setting-row">
+    <div class="setting-label"><span>画像の画質</span></div>
+    <div class="slider-ends"><span>軽さ優先</span><span>画質優先</span></div>
+    <input type="range" min="0" max="2" step="1" value="1" class="quality" id="qualitySlider" aria-label="画像の画質（軽量・標準・高画質）">
+    <div class="slider-stops" id="sliderStops"><span>軽量</span><span>標準</span><span>高画質</span></div>
+    <div class="tips" id="tipQualityBox"><div id="tipQuality"></div></div>
+  </div>
+
+  <div class="setting-row">
+    <label class="setting-label">
+      <span>不要な情報を削除</span>
+      <span class="toggle"><input type="checkbox" id="stripToggle" checked><span class="track"></span></span>
+    </label>
+    <div class="tips" id="tipStripBox"><div id="tipStrip"></div></div>
+  </div>
+
+  <div class="setting-row">
+    <label class="setting-label">
+      <span>強力圧縮：ページを画像化</span>
+      <span class="toggle"><input type="checkbox" id="rasterToggle"><span class="track"></span></span>
+    </label>
+    <div class="tips" id="tipRasterBox"><div id="tipRaster"></div></div>
+  </div>
+
+  <div class="footnotes" id="footnotes"></div>
+
+  <div class="export-actions">
+    <button type="button" id="exportBtn" class="primary-btn btn-accent" disabled>
+      <span class="ico" data-ico="download" aria-hidden="true"></span>
+      <span>PDFを書き出す</span>
+    </button>
+    <span id="pageCount" class="status-text"></span>
+    <div class="progress-wrap" id="progressWrap" hidden>
+      <div class="progress-track"><div class="progress-bar" id="progressBar"></div></div>
+      <div class="progress-text" id="progressText"></div>
+    </div>
+  </div>
+</section>
+
+<!-- 書き出し結果エリア（要件§4・§7.4） -->
+<section class="panel results" id="results" hidden>
+  <h2 class="section-title">書き出し結果</h2>
+  <div class="result-size" id="resultSize"></div>
+  <div class="result-reduce-line" id="resultReduce"></div>
+  <div class="raster-note" id="rasterNote" hidden></div>
+  <div class="filename-row">
+    <span class="fn-label">ファイル名</span>
+    <input type="text" id="filenameInput" spellcheck="false" aria-label="出力ファイル名">
+    <span class="fn-ext">.pdf</span>
+  </div>
+  <div class="results-actions">
+    <button type="button" id="downloadFinalBtn" class="primary-btn btn-accent">
+      <span class="ico" data-ico="download" aria-hidden="true"></span>
+      <span>ダウンロード</span>
+    </button>
+    <button type="button" id="previewToggle" class="preview-toggle" aria-expanded="false">
+      <span class="pv-caret">▸</span><span class="pv-label">圧縮後のプレビューを見る</span>
+    </button>
+  </div>
+  <div class="preview-grid" id="previewGrid" hidden></div>
+</section>
 
 <!-- ライブラリ: バージョン固定・自前配信（要件§10）。CDN参照はしない -->
 <script src="lib/pdf-lib.min.js"></script>
@@ -191,6 +409,51 @@
 'use strict';
 
 /* ============================================================
+   定数（数値の一元管理。tips文言にもここから埋め込む。要件§7.1・§12）
+   ============================================================ */
+const QUALITY_PRESETS = [
+  { key: 'light',    label: '軽量',   maxLongEdge: 842,  jpegQuality: 0.60, dpiNote: 72  },
+  { key: 'standard', label: '標準',   maxLongEdge: 1754, jpegQuality: 0.75, dpiNote: 150 },
+  { key: 'high',     label: '高画質', maxLongEdge: 3508, jpegQuality: 0.85, dpiNote: 300 },
+];
+const LIMITS = { warnPages: 20, warnBytes: 50e6, dangerPages: 100, dangerBytes: 200e6 }; // 要件§9
+
+// tips確定文言（要件§7.5をそのまま使用）。{px}{dpi}{q} は QUALITY_PRESETS から埋め込む。
+const TIPS = {
+  quality: [
+    { happens: '写真・イラスト画像を長辺{px}px（A4換算で約{dpi}dpi）まで縮小し、JPEG品質{q}%で保存し直します。ファイルは最も小さくなります',
+      sacrifices: '写真のきめ細かさ。画面では読めますが、印刷や拡大では粗さが目立ちます',
+      keeps: '文字（テキスト）と透過イラストはそのまま。ぼやけません',
+      use: 'LINE・メールでの共有、画面で読むだけのお便り' },
+    { happens: '写真を長辺{px}px（A4換算で約{dpi}dpi）まで縮小し、JPEG品質{q}%で保存し直します',
+      sacrifices: '写真を大きく拡大したときの鮮明さ。ふつうに読む分にはほとんど気づきません',
+      keeps: '文字と透過イラストは無劣化',
+      use: '迷ったらこれ。配布・保管の標準設定' },
+    { happens: '写真を長辺{px}px（A4換算で約{dpi}dpi）まで縮小し、JPEG品質{q}%で保存し直します。もともと小さい画像は変わりません',
+      sacrifices: 'ほぼありません。そのぶんファイルサイズはあまり減りません',
+      keeps: '文字と透過イラスト。印刷品質もほぼ維持されます',
+      use: 'プリンタで印刷して配るお便り' },
+  ],
+  stripInfo: {
+    happens: '作成者名・作成日時などの文書情報、編集ソフト用のメタデータ、埋め込みサムネイルを取り除きます（数KB〜数百KB）',
+    sacrifices: 'なし。見た目・印刷結果は変わりません',
+    keeps: 'ページの内容すべて',
+    use: '常にONで問題ありません。作成者情報を残したいときだけOFFに',
+  },
+  rasterize: {
+    happens: '各ページ全体を1枚の写真（JPEG）に変換します。解像度・品質は上の画質スライダーの設定を使います',
+    sacrifices: '文字の検索・コピーができなくなります。拡大すると文字も粗く見えます。透過イラストは背景と一体化します（見た目は維持）',
+    keeps: '見た目のレイアウト・ページ順・回転',
+    use: '通常の圧縮でサイズが減らないとき（複雑なイラスト・特殊な画像形式のPDF）の最終手段',
+    lightWarning: '画質「軽量」との組み合わせでは、文字がかなり読みにくくなります',
+  },
+  footnotes: [
+    '※書き出し時には常に、編集履歴などの見えないデータを整理します',
+    '※圧縮して小さくならない画像は元のまま残します（無駄な劣化はしません）',
+  ],
+};
+
+/* ============================================================
    アイコン（インラインSVG。外部フォント依存を無くす）
    stroke に currentColor を使い、文字色を継承する
    ============================================================ */
@@ -204,7 +467,7 @@ const ICONS = {
   up: '<polyline points="6 15 12 9 18 15"/>',
   down: '<polyline points="6 9 12 15 18 9"/>',
 };
-function svgIcon(name, opts) {
+function svgIcon(name) {
   const fill = ICONS[name].includes('<circle') && name === 'handle';
   return '<svg viewBox="0 0 24 24" fill="' + (fill ? 'currentColor' : 'none')
     + '" stroke="' + (fill ? 'none' : 'currentColor')
@@ -223,14 +486,39 @@ let sources = [];   // { name, bytes: Uint8Array, pdfjsDoc }
 let pages   = [];   // { key, srcIdx, pageIndex, rotation }
 let keyCounter = 0;
 const thumbCache = {};
+const settings = { quality: 1, stripInfo: true, rasterize: false }; // 要件§8
+let lastExport = null; // { bytes, name }
 
-const fileInput   = document.getElementById('fileInput');
-const resetBtn    = document.getElementById('resetBtn');
-const grid        = document.getElementById('grid');
-const emptyHint   = document.getElementById('emptyHint');
-const statusText  = document.getElementById('statusText');
-const downloadBtn = document.getElementById('downloadBtn');
-const pageCountEl = document.getElementById('pageCount');
+const fileInput      = document.getElementById('fileInput');
+const resetBtn       = document.getElementById('resetBtn');
+const grid           = document.getElementById('grid');
+const emptyHint      = document.getElementById('emptyHint');
+const statusText     = document.getElementById('statusText');
+const banner         = document.getElementById('banner');
+const pageCountEl     = document.getElementById('pageCount');
+// 設定UI
+const qualitySlider  = document.getElementById('qualitySlider');
+const sliderStops    = Array.from(document.getElementById('sliderStops').children);
+const stripToggle    = document.getElementById('stripToggle');
+const rasterToggle   = document.getElementById('rasterToggle');
+const tipQuality     = document.getElementById('tipQuality');
+const tipStrip       = document.getElementById('tipStrip');
+const tipRaster      = document.getElementById('tipRaster');
+const tipRasterBox   = document.getElementById('tipRasterBox');
+const footnotesEl    = document.getElementById('footnotes');
+const exportBtn      = document.getElementById('exportBtn');
+const progressWrap   = document.getElementById('progressWrap');
+const progressBar    = document.getElementById('progressBar');
+const progressText   = document.getElementById('progressText');
+// 結果UI
+const results        = document.getElementById('results');
+const resultSize     = document.getElementById('resultSize');
+const resultReduce   = document.getElementById('resultReduce');
+const rasterNote     = document.getElementById('rasterNote');
+const filenameInput  = document.getElementById('filenameInput');
+const downloadFinalBtn = document.getElementById('downloadFinalBtn');
+const previewToggle  = document.getElementById('previewToggle');
+const previewGrid    = document.getElementById('previewGrid');
 
 /* ============================================================
    読み込み（プロトタイプ流用: pdf.js には必ず bytes.slice() を渡す）
@@ -238,8 +526,14 @@ const pageCountEl = document.getElementById('pageCount');
 fileInput.addEventListener('change', async (e) => {
   const files = Array.from(e.target.files);
   if (!files.length) return;
+  invalidateExport();
   statusText.textContent = '読み込み中…';
   for (const file of files) {
+    // PDF以外は弾く（要件§9）
+    if (!/\.pdf$/i.test(file.name) && file.type !== 'application/pdf') {
+      statusText.textContent = '「' + file.name + '」はPDFではないため読み込みませんでした';
+      continue;
+    }
     try {
       const buf = await file.arrayBuffer();
       const bytes = new Uint8Array(buf);
@@ -260,23 +554,29 @@ fileInput.addEventListener('change', async (e) => {
   fileInput.value = '';
   updateStatus();
   renderGrid();
+  checkLimits();
 });
 
 async function renderThumb(key, srcIdx, pageIndex) {
   try {
-    const doc = sources[srcIdx].pdfjsDoc;
-    const page = await doc.getPage(pageIndex + 1);
-    const viewport = page.getViewport({ scale: 0.4 });
-    const canvas = document.createElement('canvas');
-    canvas.width = viewport.width;
-    canvas.height = viewport.height;
-    await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
-    thumbCache[key] = canvas.toDataURL();
-    canvas.width = 0; canvas.height = 0;
+    thumbCache[key] = await renderPdfThumb(sources[srcIdx].pdfjsDoc, pageIndex, 0.4);
     renderGrid();
   } catch (err) {
     console.warn('サムネイル生成失敗:', key, err);
   }
+}
+
+// 任意の pdf.js ドキュメントから1ページのサムネイルURLを生成（グリッド・書き出し後プレビューで共用）
+async function renderPdfThumb(pdfjsDoc, pageIndex, scale) {
+  const page = await pdfjsDoc.getPage(pageIndex + 1);
+  const viewport = page.getViewport({ scale: scale || 0.4 });
+  const canvas = document.createElement('canvas');
+  canvas.width = viewport.width;
+  canvas.height = viewport.height;
+  await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+  const url = canvas.toDataURL();
+  canvas.width = 0; canvas.height = 0;
+  return url;
 }
 
 function updateStatus() {
@@ -286,6 +586,23 @@ function updateStatus() {
     statusText.textContent = sources.length + '個のファイル / 合計' + pages.length + 'ページ';
   }
   resetBtn.disabled = sources.length === 0;
+}
+
+// 上限超過バナー（要件§9）。ボタンは無効化しない
+function checkLimits() {
+  const totalPages = pages.length;
+  const totalBytes = sources.reduce((s, x) => s + x.bytes.length, 0);
+  if (totalPages > LIMITS.dangerPages || totalBytes > LIMITS.dangerBytes) {
+    banner.className = 'banner danger';
+    banner.textContent = '推奨上限を超えています。特にスマートフォンでは処理に失敗する可能性があります';
+    banner.hidden = false;
+  } else if (totalPages > LIMITS.warnPages || totalBytes > LIMITS.warnBytes) {
+    banner.className = 'banner warn';
+    banner.textContent = 'ページ数が多めです。処理に時間がかかる場合があります';
+    banner.hidden = false;
+  } else {
+    banner.hidden = true;
+  }
 }
 
 /* ============================================================
@@ -332,7 +649,7 @@ function renderGrid() {
   });
 
   pageCountEl.textContent = hasPages ? (pages.length + 'ページが出力対象') : '';
-  downloadBtn.disabled = !hasPages;
+  exportBtn.disabled = !hasPages;
 }
 
 // カード内ボタン操作（回転・削除・▲▼）はイベント委譲で処理
@@ -343,10 +660,10 @@ grid.addEventListener('click', (e) => {
   const action = btn.dataset.action;
   if (action === 'rotate') {
     const p = pages.find(x => x.key === key);
-    if (p) { p.rotation = (p.rotation + 90) % 360; renderGrid(); }
+    if (p) { p.rotation = (p.rotation + 90) % 360; invalidateExport(); renderGrid(); }
   } else if (action === 'delete') {
     pages = pages.filter(x => x.key !== key);
-    updateStatus(); renderGrid();
+    invalidateExport(); updateStatus(); renderGrid(); checkLimits();
   } else if (action === 'up') {
     movePage(key, -1);
   } else if (action === 'down') {
@@ -359,6 +676,7 @@ function movePage(key, dir) {
   const j = i + dir;
   if (i === -1 || j < 0 || j >= pages.length) return;
   [pages[i], pages[j]] = [pages[j], pages[i]];
+  invalidateExport();
   renderGrid();
 }
 
@@ -432,6 +750,7 @@ function endDrag(e) {
     if (drag.ghost) drag.ghost.remove();
     drag.card.classList.remove('dragging');
     drag = null;
+    invalidateExport();
     renderGrid(); // 番号・▲▼のdisabled更新
   } else {
     drag = null;
@@ -468,6 +787,226 @@ function findNearestCard(x, y) {
 }
 
 /* ============================================================
+   設定UI / tips（要件§7.5。切替時は文言のDOM書換のみ・重い処理禁止）
+   ============================================================ */
+function fillNums(s, preset) {
+  return s.replace('{px}', preset.maxLongEdge)
+          .replace('{dpi}', preset.dpiNote)
+          .replace('{q}', Math.round(preset.jpegQuality * 100));
+}
+function tipRowsHtml(t, preset) {
+  const happens = preset ? fillNums(t.happens, preset) : t.happens;
+  return tipRow('起きること', happens, '')
+       + tipRow('犠牲になるもの', t.sacrifices, 'lose')
+       + tipRow('犠牲にならないもの', t.keeps, 'keep')
+       + tipRow('向いている用途', t.use, '');
+}
+function tipRow(key, val, cls) {
+  return '<div class="tips-row"><span class="tips-key ' + cls + '">' + key + '</span>' + escapeHtml(val) + '</div>';
+}
+function renderTips() {
+  const q = settings.quality;
+  const preset = QUALITY_PRESETS[q];
+  tipQuality.innerHTML = tipRowsHtml(TIPS.quality[q], preset);
+  sliderStops.forEach((el, i) => el.classList.toggle('active', i === q));
+
+  tipStrip.innerHTML = tipRowsHtml(TIPS.stripInfo);
+
+  let rhtml = tipRowsHtml(TIPS.rasterize);
+  if (settings.rasterize && q === 0) {
+    rhtml += '<div class="tips-extra-warn">' + escapeHtml(TIPS.rasterize.lightWarning) + '</div>';
+  }
+  tipRaster.innerHTML = rhtml;
+  tipRasterBox.classList.toggle('warning', settings.rasterize);
+}
+
+qualitySlider.addEventListener('input', () => {
+  settings.quality = +qualitySlider.value;
+  renderTips(); // 文言のDOM書換のみ
+});
+stripToggle.addEventListener('change', () => { settings.stripInfo = stripToggle.checked; });
+rasterToggle.addEventListener('change', () => {
+  settings.rasterize = rasterToggle.checked;
+  renderTips(); // 警告色・軽量併用の追加警告を反映（文言のみ）
+});
+
+/* ============================================================
+   不要情報の削除（検証済み: 方法C。参照を辿って本体を削除し trailer 参照も外す）
+   ============================================================ */
+function stripDocumentInfo(doc) {
+  const N = PDFLib.PDFName.of;
+  // 文書情報(Info辞書): trailerInfo.Info=undefined だけでは孤立オブジェクトが残るため、本体も削除する
+  const infoRef = doc.context.trailerInfo.Info;
+  if (infoRef) { try { doc.context.delete(infoRef); } catch (_) {} }
+  doc.context.trailerInfo.Info = undefined;
+  // 各ページの埋め込みサムネイル /Thumb
+  for (const page of doc.getPages()) page.node.delete(N('Thumb'));
+  // catalog /Metadata(XMP): copyPages経由では通常存在しないが念のため
+  try { doc.catalog.delete(N('Metadata')); } catch (_) {}
+}
+
+/* ============================================================
+   書き出しパイプライン（計画書3.3）
+   copyPages（回転適用）→[画像再圧縮=Phase 3-2で挿入・現在は素通し]
+   →不要情報削除→save({useObjectStreams:true})
+   ※rasterize（強力圧縮）はPhase 3-3で別経路実装。現段階は分岐点のみ。
+   ============================================================ */
+async function exportPdf(opts, onProgress) {
+  const outDoc = await PDFLib.PDFDocument.create();
+  const srcDocsCache = {};
+  const total = pages.length;
+  let done = 0;
+  for (const p of pages) {
+    if (!srcDocsCache[p.srcIdx]) {
+      srcDocsCache[p.srcIdx] = await PDFLib.PDFDocument.load(sources[p.srcIdx].bytes);
+    }
+    const [copied] = await outDoc.copyPages(srcDocsCache[p.srcIdx], [p.pageIndex]);
+    if (p.rotation) {
+      const current = copied.getRotation().angle || 0;
+      copied.setRotation(PDFLib.degrees((current + p.rotation) % 360));
+    }
+    outDoc.addPage(copied);
+    if (onProgress) onProgress(++done, total);
+  }
+  // TODO(Phase 3-2): opts.quality に応じた画像再圧縮をここに挿入する
+  if (opts.stripInfo) stripDocumentInfo(outDoc);
+  const bytes = await outDoc.save({ useObjectStreams: true }); // 構造圧縮（常時実施・要件§7.1）
+  return bytes;
+}
+
+exportBtn.addEventListener('click', async () => {
+  if (!pages.length) return;
+  exportBtn.disabled = true;
+  results.hidden = true;
+  showProgress(0, pages.length);
+  try {
+    const origTotal = sources.reduce((s, x) => s + x.bytes.length, 0);
+    const bytes = await exportPdf(settings, (d, t) => showProgress(d, t));
+    finishProgress();
+    lastExport = { bytes, name: defaultOutName() };
+    showResults(origTotal, bytes.length);
+  } catch (err) {
+    console.error('書き出し失敗:', err);
+    hideProgress();
+    alert('書き出しに失敗しました。ページ構成を確認してください。');
+  } finally {
+    exportBtn.disabled = pages.length === 0;
+  }
+});
+
+function showProgress(done, total) {
+  progressWrap.hidden = false;
+  const pct = total ? Math.round(done / total * 100) : 0;
+  progressBar.style.width = pct + '%';
+  progressText.textContent = done + '/' + total + '枚処理中';
+}
+function finishProgress() {
+  progressBar.style.width = '100%';
+  progressText.textContent = '完了';
+}
+function hideProgress() {
+  progressWrap.hidden = true;
+  progressBar.style.width = '0%';
+  progressText.textContent = '';
+}
+
+function defaultOutName() {
+  const first = sources[0] ? sources[0].name : 'output';
+  return first.replace(/\.pdf$/i, '') + '_編集済み';
+}
+
+function showResults(orig, out) {
+  resultSize.textContent = '元 ' + fmtSize(orig) + '  →  出力 ' + fmtSize(out);
+  const pct = orig > 0 ? (1 - out / orig) * 100 : 0;
+  if (pct >= 1) {
+    resultReduce.innerHTML = '<span class="result-reduce">約' + Math.round(pct) + '% 小さくなりました</span>';
+  } else if (pct >= 0) {
+    resultReduce.textContent = 'サイズはほぼ変わりませんでした（画像が少ないPDFです）';
+  } else {
+    resultReduce.textContent = '元より少し大きくなりました（元のPDFがすでに圧縮済みです）';
+  }
+  // 強力圧縮（未実装）を選んで書き出した場合の正直な注意
+  if (settings.rasterize) {
+    rasterNote.textContent = '※「強力圧縮：ページを画像化」はこの段階では未対応のため、通常の圧縮で書き出しました';
+    rasterNote.hidden = false;
+  } else {
+    rasterNote.hidden = true;
+  }
+  filenameInput.value = lastExport.name;
+  // プレビューは折りたたみ・未生成に戻す
+  previewGrid.innerHTML = '';
+  previewGrid.hidden = true;
+  delete previewGrid.dataset.rendered;
+  previewToggle.setAttribute('aria-expanded', 'false');
+  previewToggle.querySelector('.pv-label').textContent = '圧縮後のプレビューを見る';
+
+  results.hidden = false;
+  results.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+downloadFinalBtn.addEventListener('click', () => {
+  if (!lastExport) return;
+  let name = (filenameInput.value || defaultOutName()).trim();
+  name = name.replace(/\.pdf$/i, '') + '.pdf';
+  const blob = new Blob([lastExport.bytes], { type: 'application/pdf' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  a.click();
+  URL.revokeObjectURL(url);
+});
+
+// 書き出し後プレビュー（要件§7.4）。出力bytesは slice() で pdf.js へ（要件§12）
+previewToggle.addEventListener('click', async () => {
+  const expanded = previewToggle.getAttribute('aria-expanded') === 'true';
+  if (expanded) {
+    previewGrid.hidden = true;
+    previewToggle.setAttribute('aria-expanded', 'false');
+    previewToggle.querySelector('.pv-label').textContent = '圧縮後のプレビューを見る';
+    return;
+  }
+  previewToggle.setAttribute('aria-expanded', 'true');
+  previewToggle.querySelector('.pv-label').textContent = 'プレビューを隠す';
+  previewGrid.hidden = false;
+  if (!previewGrid.dataset.rendered && lastExport) {
+    await renderPreview(lastExport.bytes);
+    previewGrid.dataset.rendered = '1';
+  }
+});
+
+async function renderPreview(bytes) {
+  previewGrid.innerHTML = '<div class="preview-loading">プレビューを作成中…</div>';
+  try {
+    const doc = await pdfjsLib.getDocument({ data: bytes.slice() }).promise; // slice必須
+    previewGrid.innerHTML = '';
+    for (let i = 0; i < doc.numPages; i++) {
+      const url = await renderPdfThumb(doc, i, 0.4);
+      const cell = document.createElement('div');
+      cell.className = 'preview-cell';
+      cell.innerHTML = '<img src="' + url + '" alt=""><span class="preview-num">' + (i + 1) + '</span>';
+      previewGrid.appendChild(cell);
+    }
+    if (doc.destroy) doc.destroy();
+  } catch (e) {
+    console.warn('プレビュー生成失敗:', e);
+    previewGrid.innerHTML = '<div class="preview-loading">プレビューを表示できませんでした</div>';
+  }
+}
+
+// ページ構成が変わったら前回の書き出し結果は無効化する
+function invalidateExport() {
+  lastExport = null;
+  if (results) results.hidden = true;
+}
+
+function fmtSize(bytes) {
+  if (bytes < 1024) return bytes + ' B';
+  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+  return (bytes / 1024 / 1024).toFixed(1) + ' MB';
+}
+
+/* ============================================================
    リセット（要件§5）
    ============================================================ */
 resetBtn.addEventListener('click', () => {
@@ -476,44 +1015,14 @@ resetBtn.addEventListener('click', () => {
   pages = [];
   for (const k in thumbCache) delete thumbCache[k];
   keyCounter = 0;
+  lastExport = null;
+  results.hidden = true;
+  hideProgress();
+  banner.hidden = true;
+  previewGrid.innerHTML = '';
+  delete previewGrid.dataset.rendered;
   updateStatus();
   renderGrid();
-});
-
-/* ============================================================
-   書き出し（プロトタイプ流用。圧縮・ファイル名UIはPhase 3で追加）
-   ============================================================ */
-downloadBtn.addEventListener('click', async () => {
-  if (!pages.length) return;
-  downloadBtn.disabled = true;
-  try {
-    const outDoc = await PDFLib.PDFDocument.create();
-    const srcDocsCache = {};
-    for (const p of pages) {
-      if (!srcDocsCache[p.srcIdx]) {
-        srcDocsCache[p.srcIdx] = await PDFLib.PDFDocument.load(sources[p.srcIdx].bytes);
-      }
-      const [copied] = await outDoc.copyPages(srcDocsCache[p.srcIdx], [p.pageIndex]);
-      if (p.rotation) {
-        const current = copied.getRotation().angle || 0;
-        copied.setRotation(PDFLib.degrees((current + p.rotation) % 360));
-      }
-      outDoc.addPage(copied);
-    }
-    const bytes = await outDoc.save();
-    const blob = new Blob([bytes], { type: 'application/pdf' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'merged.pdf'; // Phase 3-1で「（最初のファイル名）_編集済み.pdf」＋変更可に置き換える
-    a.click();
-    URL.revokeObjectURL(url);
-  } catch (err) {
-    console.error('書き出し失敗:', err);
-    alert('書き出しに失敗しました。ページ構成を確認してください。');
-  } finally {
-    downloadBtn.disabled = pages.length === 0;
-  }
 });
 
 /* ============================================================
@@ -525,6 +1034,8 @@ function escapeHtml(s) {
 function escapeAttr(s) { return escapeHtml(s); }
 
 // 初期描画
+footnotesEl.innerHTML = TIPS.footnotes.map(f => '<div>' + escapeHtml(f) + '</div>').join('');
+renderTips();
 renderGrid();
 updateStatus();
 </script>
