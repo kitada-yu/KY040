@@ -266,6 +266,13 @@
     padding: 8px 10px; margin: .7rem 0 0; line-height: 1.5;
   }
   .raster-note[hidden] { display: none; }
+  .lock-note {
+    font-size: 12.5px; border-radius: 6px; border: 0.5px solid;
+    padding: 8px 10px; margin: .7rem 0 0; line-height: 1.5;
+  }
+  .lock-note.ok { color: var(--tip-keep); background: #eef5ef; border-color: #cfe0d3; }
+  .lock-note.fail { color: var(--danger-text); background: var(--danger-bg); border-color: var(--danger-border); }
+  .lock-note[hidden] { display: none; }
   .filename-row { display: flex; align-items: center; gap: 8px; margin: 1rem 0 .2rem; flex-wrap: wrap; }
   .fn-label { font-size: 13px; color: var(--text-secondary); }
   .filename-row input {
@@ -354,6 +361,15 @@
     <div class="tips" id="tipRasterBox"><div id="tipRaster"></div></div>
   </div>
 
+  <!-- 発行版=編集ロック（要件§7.6・Phase 4.5） -->
+  <div class="setting-row">
+    <label class="setting-label">
+      <span>発行版として書き出す（編集をロック）</span>
+      <span class="toggle"><input type="checkbox" id="lockToggle"><span class="track"></span></span>
+    </label>
+    <div class="tips" id="tipLockBox"><div id="tipLock"></div></div>
+  </div>
+
   <div class="footnotes" id="footnotes"></div>
 
   <div class="export-actions">
@@ -375,6 +391,7 @@
   <div class="result-size" id="resultSize"></div>
   <div class="result-reduce-line" id="resultReduce"></div>
   <div class="raster-note" id="rasterNote" hidden></div>
+  <div class="lock-note" id="lockNote" hidden></div>
   <div class="filename-row">
     <span class="fn-label">ファイル名</span>
     <input type="text" id="filenameInput" spellcheck="false" aria-label="出力ファイル名">
@@ -447,6 +464,13 @@ const TIPS = {
     use: '通常の圧縮でサイズが減らないとき（複雑なイラスト・特殊な画像形式のPDF）の最終手段',
     lightWarning: '画質「軽量」との組み合わせでは、文字がかなり読みにくくなります',
   },
+  // 発行版=編集ロック（要件§7.6確定文言）
+  lock: {
+    happens: 'Acrobatなど多くのソフトで、編集・ページの入れ替えがロックされます',
+    sacrificesPre: 'このツール自身でも再編集できなくなります。',
+    sacrificesEm: '元の編集用PDFを必ず別に保管してください',
+    note: 'ロックは閲覧ソフトが尊重する「約束事」で、技術的には解除可能です。本気の改ざん対策ではなく「これは確定版」という意思表示として使ってください',
+  },
   footnotes: [
     '※書き出し時には常に、編集履歴などの見えないデータを整理します',
     '※圧縮して小さくならない画像は元のまま残します（無駄な劣化はしません）',
@@ -486,7 +510,7 @@ let sources = [];   // { name, bytes: Uint8Array, pdfjsDoc }
 let pages   = [];   // { key, srcIdx, pageIndex, rotation }
 let keyCounter = 0;
 const thumbCache = {};
-const settings = { quality: 1, stripInfo: true, rasterize: false }; // 要件§8
+const settings = { quality: 1, stripInfo: true, rasterize: false, lock: false }; // 要件§8＋§7.6
 let lastExport = null; // { bytes, name }
 
 const fileInput      = document.getElementById('fileInput');
@@ -505,6 +529,9 @@ const tipQuality     = document.getElementById('tipQuality');
 const tipStrip       = document.getElementById('tipStrip');
 const tipRaster      = document.getElementById('tipRaster');
 const tipRasterBox   = document.getElementById('tipRasterBox');
+const lockToggle     = document.getElementById('lockToggle');
+const tipLock        = document.getElementById('tipLock');
+const tipLockBox     = document.getElementById('tipLockBox');
 const footnotesEl    = document.getElementById('footnotes');
 const exportBtn      = document.getElementById('exportBtn');
 const progressWrap   = document.getElementById('progressWrap');
@@ -515,6 +542,7 @@ const results        = document.getElementById('results');
 const resultSize     = document.getElementById('resultSize');
 const resultReduce   = document.getElementById('resultReduce');
 const rasterNote     = document.getElementById('rasterNote');
+const lockNote       = document.getElementById('lockNote');
 const filenameInput  = document.getElementById('filenameInput');
 const downloadFinalBtn = document.getElementById('downloadFinalBtn');
 const previewToggle  = document.getElementById('previewToggle');
@@ -528,10 +556,11 @@ fileInput.addEventListener('change', async (e) => {
   if (!files.length) return;
   invalidateExport();
   statusText.textContent = '読み込み中…';
+  const skipMsgs = []; // スキップ理由は updateStatus() に上書きされないよう最後にまとめて表示（要件§9の「明示」）
   for (const file of files) {
     // PDF以外は弾く（要件§9）
     if (!/\.pdf$/i.test(file.name) && file.type !== 'application/pdf') {
-      statusText.textContent = '「' + file.name + '」はPDFではないため読み込みませんでした';
+      skipMsgs.push('「' + file.name + '」はPDFではないため読み込みませんでした');
       continue;
     }
     try {
@@ -540,6 +569,15 @@ fileInput.addEventListener('change', async (e) => {
       const srcIdx = sources.length;
       // detached ArrayBuffer 対策: pdf.js には複製を渡す（要件§12）
       const pdfjsDoc = await pdfjsLib.getDocument({ data: bytes.slice() }).promise;
+      // 編集ロック済みPDF（本ツールの発行版を含む・オーナーパスワードのみの暗号化）は
+      // pdf.jsでは開けてしまうが、書き出し時のpdf-lib読込で必ず失敗する。
+      // 権限情報の有無で先に検出し、このファイルだけスキップする（要件§9・§7.6）
+      const perms = await pdfjsDoc.getPermissions();
+      if (perms !== null) {
+        pdfjsDoc.destroy();
+        skipMsgs.push('「' + file.name + '」は編集がロックされたPDF（発行版やパスワード保護）のため追加できません。元の編集用PDFをお使いください');
+        continue;
+      }
       sources.push({ name: file.name, bytes, pdfjsDoc });
       for (let i = 0; i < pdfjsDoc.numPages; i++) {
         const key = 'p' + (keyCounter++);
@@ -548,13 +586,14 @@ fileInput.addEventListener('change', async (e) => {
       }
     } catch (err) {
       console.error('読み込み失敗:', file.name, err);
-      statusText.textContent = '「' + file.name + '」を読み込めませんでした（破損またはパスワード保護の可能性）';
+      skipMsgs.push('「' + file.name + '」を読み込めませんでした（破損またはパスワード保護の可能性）');
     }
   }
   fileInput.value = '';
   updateStatus();
   renderGrid();
   checkLimits();
+  if (skipMsgs.length) statusText.textContent = skipMsgs.join(' ／ ');
 });
 
 async function renderThumb(key, srcIdx, pageIndex) {
@@ -818,6 +857,15 @@ function renderTips() {
   }
   tipRaster.innerHTML = rhtml;
   tipRasterBox.classList.toggle('warning', settings.rasterize);
+
+  // 発行版tips（§7.6は「起きること・犠牲になるもの・注意」の3行構成）
+  const lk = TIPS.lock;
+  tipLock.innerHTML =
+    tipRow('起きること', lk.happens, '')
+    + '<div class="tips-row"><span class="tips-key lose">犠牲になるもの</span>'
+      + escapeHtml(lk.sacrificesPre) + '<strong>' + escapeHtml(lk.sacrificesEm) + '</strong></div>'
+    + tipRow('注意', lk.note, 'lose');
+  tipLockBox.classList.toggle('warning', settings.lock);
 }
 
 qualitySlider.addEventListener('input', () => {
@@ -828,6 +876,10 @@ stripToggle.addEventListener('change', () => { settings.stripInfo = stripToggle.
 rasterToggle.addEventListener('change', () => {
   settings.rasterize = rasterToggle.checked;
   renderTips(); // 警告色・軽量併用の追加警告を反映（文言のみ）
+});
+lockToggle.addEventListener('change', () => {
+  settings.lock = lockToggle.checked;
+  renderTips(); // 警告色の反映のみ。qpdf-wasmの読み込みは書き出し時まで行わない
 });
 
 /* ============================================================
@@ -1003,6 +1055,81 @@ async function recompressImages(doc, preset, onProgress) {
   }
 }
 
+/* ============================================================
+   発行版=編集ロック（要件§7.6・Phase 4.5）
+   - 書き出し済みバイト列への後処理として qpdf-wasm で AES-256 暗号化する
+   - オーナーパスワードはランダム生成し、ユーザーに見せない・どこにも保存しない
+   - 閲覧パスワードなし（誰でも開ける）。許可は 編集不可・印刷可・内容コピー可
+   - lib/qpdf.js（ローダー）と lib/qpdf.wasm.js（wasmのbase64）はトグルONで
+     書き出す時に初めて読み込む（約1.8MB。使わない人に負担をかけない）。
+     .wasm を直接 fetch しないのは file:// でブロックされるため（pdf.jsのworkerと同じ事情）
+   ============================================================ */
+let qpdfPromise = null;
+
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = src;
+    s.onload = resolve;
+    s.onerror = () => reject(new Error('スクリプトを読み込めませんでした: ' + src));
+    document.head.appendChild(s);
+  });
+}
+
+function base64ToBytes(b64) {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function randomOwnerPassword() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+  const buf = new Uint8Array(32);
+  crypto.getRandomValues(buf);
+  let s = '';
+  for (const b of buf) s += chars[b % chars.length];
+  return s;
+}
+
+async function getQpdf() {
+  if (!qpdfPromise) {
+    qpdfPromise = (async () => {
+      await loadScript('lib/qpdf.js');       // グローバル Module（Emscriptenファクトリ）を定義
+      await loadScript('lib/qpdf.wasm.js');  // グローバル QPDF_WASM_BASE64 を定義
+      // このビルドは wasmBinary 非対応（locateFile のみ）。base64→Blob のオブジェクトURLを
+      // 渡すことで、file:// ページでも fetch 可能な形で wasm を供給する
+      const wasmUrl = URL.createObjectURL(
+        new Blob([base64ToBytes(QPDF_WASM_BASE64)], { type: 'application/wasm' }));
+      try {
+        return await Module({
+          locateFile: () => wasmUrl,
+          print: () => {}, printErr: () => {},
+        });
+      } finally {
+        URL.revokeObjectURL(wasmUrl);
+      }
+    })().catch(e => { qpdfPromise = null; throw e; }); // 失敗を固定化せず次回の書き出しで再試行できるようにする
+  }
+  return qpdfPromise;
+}
+
+async function lockPdf(bytes) {
+  const qpdf = await getQpdf();
+  const pw = randomOwnerPassword();
+  qpdf.FS.writeFile('/in.pdf', bytes);
+  try {
+    // qpdf --encrypt <user=なし> <owner> 256 --modify=none --print=full --extract=y -- in out
+    const code = qpdf.callMain(['--encrypt', '', pw, '256',
+      '--modify=none', '--print=full', '--extract=y', '--', '/in.pdf', '/out.pdf']);
+    if (code !== 0) throw new Error('qpdf exit code ' + code);
+    return qpdf.FS.readFile('/out.pdf');
+  } finally {
+    try { qpdf.FS.unlink('/in.pdf'); } catch (_) {}
+    try { qpdf.FS.unlink('/out.pdf'); } catch (_) {}
+  }
+}
+
 exportBtn.addEventListener('click', async () => {
   if (!pages.length) return;
   exportBtn.disabled = true;
@@ -1013,10 +1140,23 @@ exportBtn.addEventListener('click', async () => {
   progressText.textContent = '書き出し中…';
   try {
     const origTotal = sources.reduce((s, x) => s + x.bytes.length, 0);
-    const bytes = await exportPdf(settings, (d, t) => showProgress(d, t));
+    let bytes = await exportPdf(settings, (d, t) => showProgress(d, t));
+    // 発行版=編集ロック（要件§7.6）。失敗しても書き出し自体は成立させ、結果表示で正直に伝える
+    let lockState = null; // null=OFF / 'locked'=ロック済み / 'failed'=かけられず通常のまま
+    if (settings.lock) {
+      progressWrap.hidden = false;
+      progressText.textContent = '編集ロックをかけています…';
+      try {
+        bytes = await lockPdf(bytes);
+        lockState = 'locked';
+      } catch (e) {
+        console.error('編集ロック失敗:', e);
+        lockState = 'failed';
+      }
+    }
     finishProgress();
     lastExport = { bytes, name: defaultOutName() };
-    showResults(origTotal, bytes.length);
+    showResults(origTotal, bytes.length, lockState);
   } catch (err) {
     console.error('書き出し失敗:', err);
     hideProgress();
@@ -1047,7 +1187,7 @@ function defaultOutName() {
   return first.replace(/\.pdf$/i, '') + '_編集済み';
 }
 
-function showResults(orig, out) {
+function showResults(orig, out, lockState) {
   resultSize.textContent = '元 ' + fmtSize(orig) + '  →  出力 ' + fmtSize(out);
   const pct = orig > 0 ? (1 - out / orig) * 100 : 0;
   if (pct >= 1) {
@@ -1058,6 +1198,18 @@ function showResults(orig, out) {
     resultReduce.textContent = '元より大きくなりました（この設定では小さくなりませんでした）';
   }
   rasterNote.hidden = true; // 強力圧縮はPhase 3-3で実装済み（未対応注記は不要）
+  // 発行版の結果表示（成功・失敗とも正直に伝える。要件§7.6）
+  if (lockState === 'locked') {
+    lockNote.className = 'lock-note ok';
+    lockNote.textContent = '編集ロック済み（発行版）で書き出しました。このファイルはこのツールでも再編集できません。元の編集用PDFを別に保管してください';
+    lockNote.hidden = false;
+  } else if (lockState === 'failed') {
+    lockNote.className = 'lock-note fail';
+    lockNote.textContent = '編集ロックをかけられなかったため、通常のPDF（ロックなし）として書き出しました。配布前にご注意ください';
+    lockNote.hidden = false;
+  } else {
+    lockNote.hidden = true;
+  }
   filenameInput.value = lastExport.name;
   // プレビューは折りたたみ・未生成に戻す
   previewGrid.innerHTML = '';
