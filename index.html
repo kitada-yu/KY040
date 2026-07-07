@@ -369,6 +369,7 @@
         <tbody id="qualityTbody"></tbody>
       </table>
     </div>
+    <div class="raster-note" id="qualityWarn" hidden></div>
     <p class="quality-note" id="qualityNote"></p>
   </div>
 
@@ -460,27 +461,36 @@
    定数（数値の一元管理。tips文言にもここから埋め込む。要件§7.1・§12）
    ============================================================ */
 const QUALITY_PRESETS = [
-  { key: 'light',    label: '軽量',   maxLongEdge: 842,  jpegQuality: 0.60, dpiNote: 72  },
-  { key: 'standard', label: '標準',   maxLongEdge: 1754, jpegQuality: 0.75, dpiNote: 150 },
-  { key: 'high',     label: '高画質', maxLongEdge: 3508, jpegQuality: 0.85, dpiNote: 300 },
+  { key: 'minimum',  label: '最小',   dpi: 72,  jpegQuality: 0.60 }, // 通常使わない最終手段
+  { key: 'light',    label: '軽量',   dpi: 100, jpegQuality: 0.70 },
+  { key: 'standard', label: '標準',   dpi: 150, jpegQuality: 0.75 }, // 既定
+  { key: 'high',     label: '高画質', dpi: 300, jpegQuality: 0.85 },
 ];
 const LIMITS = { warnPages: 20, warnBytes: 50e6, dangerPages: 100, dangerBytes: 200e6 }; // 要件§9
+const MAX_CANVAS_AREA = 16000000; // iOS SafariのCanvas面積上限対策（画像再圧縮/ページ画像化で共用）
 
-// tips確定文言（要件§7.5をそのまま使用）。{px}{dpi}{q} は QUALITY_PRESETS から埋め込む。
+// tips確定文言（要件§7.5をそのまま使用）。{dpi}{q} は QUALITY_PRESETS から埋め込む。
 const TIPS = {
-  // 画質は比較表（行=画質・列=項目）に静的表示。数値は QUALITY_PRESETS から {px}{dpi}{q} を埋め込む
+  // 画質は比較表（行=画質・列=項目）に静的表示。数値は QUALITY_PRESETS から {dpi}{q} を埋め込む
   quality: [
-    { happens: '長辺{px}px（約{dpi}dpi）・JPEG品質{q}%で圧縮。最も小さくなります',
+    { happens: '印刷時 約{dpi}dpi・JPEG品質{q}%に圧縮。最も小さくなります',
+      sacrifices: '写真の粗さが画面でも見えることがあります',
+      use: '通常は使いません。容量制限に収まらないときの最終手段' },
+    { happens: '印刷時 約{dpi}dpi・JPEG品質{q}%に圧縮',
       sacrifices: '写真のきめ細かさ（印刷・拡大では粗さが目立つ）',
       use: 'LINE・メール共有、画面で読むお便り' },
-    { happens: '長辺{px}px（約{dpi}dpi）・JPEG品質{q}%で圧縮',
+    { happens: '印刷時 約{dpi}dpi・JPEG品質{q}%に圧縮',
       sacrifices: '拡大時の鮮明さ（ふつうに読む分には気づかない程度）',
       use: '迷ったらこれ。配布・保管の標準' },
-    { happens: '長辺{px}px（約{dpi}dpi）・JPEG品質{q}%で圧縮。小さい画像は変わりません',
+    { happens: '印刷時 約{dpi}dpi・JPEG品質{q}%に圧縮。もともと粗い写真は変わりません',
       sacrifices: 'ほぼなし（そのぶんサイズはあまり減らない）',
       use: 'プリンタで印刷して配るお便り' },
   ],
-  qualityKeepNote: 'どの画質でも、文字（テキスト）と透過イラストは劣化しません',
+  qualityNotes: [
+    'どの画質でも、文字（テキスト）と透過イラストは劣化しません',
+    '※細かさは「実際に印刷される大きさ」が基準です。大きな用紙でも粗くなりません',
+  ],
+  qualityMinWarning: '「最小」は画面でも写真の粗さが見えることがあります。容量制限にどうしても収まらないときだけお使いください',
   // トグルは短い1〜2行の常時表示tips（em は強調表示する要点）
   stripInfo: {
     text: '作成者名・日時などの隠れた情報を削除します（見た目・印刷は変わりません）。基本はONのまま、作成者情報を残したいときだけOFFに',
@@ -489,7 +499,7 @@ const TIPS = {
     pre: '各ページを1枚の写真に変換します。',
     em: '文字の検索・コピーができなくなり',
     post: '、拡大すると粗くなります。通常の圧縮でサイズが減らないときの最終手段です',
-    lightWarning: '画質「軽量」と併用すると、文字がかなり読みにくくなります',
+    lightWarning: '画質が低い設定（最小・軽量）と併用すると、文字がかなり読みにくくなります',
   },
   // 発行版=編集ロック（要件§7.6。正直さ重視で要点は残す）
   lock: {
@@ -536,7 +546,7 @@ let sources = [];   // { name, bytes: Uint8Array, pdfjsDoc }
 let pages   = [];   // { key, srcIdx, pageIndex, rotation }
 let keyCounter = 0;
 const thumbCache = {};
-const settings = { quality: 1, stripInfo: true, rasterize: false, lock: false }; // 要件§8＋§7.6
+const settings = { quality: 2, stripInfo: true, rasterize: false, lock: false }; // 要件§8＋§7.6（qualityは4段階の添字・既定=標準）
 let lastExport = null; // { bytes, name }
 
 const fileInput      = document.getElementById('fileInput');
@@ -549,6 +559,7 @@ const pageCountEl     = document.getElementById('pageCount');
 // 設定UI
 const qualityTbody   = document.getElementById('qualityTbody');
 const qualityNote    = document.getElementById('qualityNote');
+const qualityWarn    = document.getElementById('qualityWarn');
 const stripToggle    = document.getElementById('stripToggle');
 const rasterToggle   = document.getElementById('rasterToggle');
 const tipStrip       = document.getElementById('tipStrip');
@@ -854,8 +865,7 @@ function findNearestCard(x, y) {
    設定UI / tips（要件§7.5。切替時は文言のDOM書換のみ・重い処理禁止）
    ============================================================ */
 function fillNums(s, preset) {
-  return s.replace('{px}', preset.maxLongEdge)
-          .replace('{dpi}', preset.dpiNote)
+  return s.replace('{dpi}', preset.dpi)
           .replace('{q}', Math.round(preset.jpegQuality * 100));
 }
 
@@ -874,7 +884,8 @@ function renderQualityTable() {
       + '<td>' + escapeHtml(t.use) + '</td>'
       + '</tr>';
   }).join('');
-  qualityNote.textContent = TIPS.qualityKeepNote;
+  qualityNote.innerHTML = TIPS.qualityNotes.map(t => '<div>' + escapeHtml(t) + '</div>').join('');
+  qualityWarn.textContent = TIPS.qualityMinWarning;
 }
 function highlightQualityRow() {
   qualityTbody.querySelectorAll('.qt-row').forEach(r => {
@@ -887,10 +898,12 @@ function emphHtml(t) {
   return escapeHtml(t.pre || '') + '<strong>' + escapeHtml(t.em) + '</strong>' + escapeHtml(t.post || '');
 }
 function renderTips() {
+  qualityWarn.hidden = settings.quality !== 0;   // 「最小」選択時のみ注意を表示
+
   tipStrip.textContent = TIPS.stripInfo.text;
 
   let rhtml = emphHtml(TIPS.rasterize);
-  if (settings.rasterize && settings.quality === 0) {
+  if (settings.rasterize && settings.quality <= 1) {   // 最小・軽量（dpi<150）で警告
     rhtml += '<div class="tips-extra-warn">' + escapeHtml(TIPS.rasterize.lightWarning) + '</div>';
   }
   tipRaster.innerHTML = rhtml;
@@ -1008,9 +1021,8 @@ async function exportRasterized(opts, onProgress) {
       const page = await src.pdfjsDoc.getPage(p.pageIndex + 1);
       const rotation = (page.rotate + p.rotation) % 360;            // 元PDFの回転＋ユーザー回転
       const base = page.getViewport({ scale: 1, rotation });        // ポイント単位（回転込み）の寸法
-      let scale = preset.maxLongEdge / Math.max(base.width, base.height);
-      const MAX_AREA = 16000000;                                    // iOS SafariのCanvas面積上限対策
-      scale = Math.min(scale, Math.sqrt(MAX_AREA / (base.width * base.height)));
+      let scale = preset.dpi / 72;                                  // 目標dpi（viewportはpt=1/72inch単位）
+      scale = Math.min(scale, Math.sqrt(MAX_CANVAS_AREA / (base.width * base.height)));
       const vp = page.getViewport({ scale, rotation });
       const canvas = document.createElement('canvas');
       canvas.width = Math.round(vp.width);
@@ -1063,15 +1075,25 @@ function collectImageTargets(doc) {
 
 async function recompressImages(doc, preset, onProgress) {
   const targets = collectImageTargets(doc);
+  if (!targets.length) return;
+  // 暫定: 文書内最大ページの長辺×目標dpi を上限（Task 3で実配置測定=B方式に置換）
+  let docMaxPageLongPt = 0;
+  for (const pg of doc.getPages()) {
+    const s = pg.getSize();
+    docMaxPageLongPt = Math.max(docMaxPageLongPt, s.width, s.height);
+  }
+  if (!docMaxPageLongPt) docMaxPageLongPt = 841.89;                // 保険（A4長辺pt）
   let done = 0;
   for (const [ref, stream] of targets) {
     let bmp = null, canvas = null;
     try {
       const orig = stream.getContents();                           // Filter適用前の生バイト＝JPEGそのもの
       bmp = await createImageBitmap(new Blob([orig], { type: 'image/jpeg' }));
-      const ratio = Math.min(1, preset.maxLongEdge / Math.max(bmp.width, bmp.height));
-      const w = Math.max(1, Math.round(bmp.width * ratio));
-      const h = Math.max(1, Math.round(bmp.height * ratio));
+      const needLong = docMaxPageLongPt / 72 * preset.dpi;
+      let scale = Math.min(1, needLong / Math.max(bmp.width, bmp.height));
+      scale = Math.min(scale, Math.sqrt(MAX_CANVAS_AREA / (bmp.width * bmp.height)));
+      const w = Math.max(1, Math.round(bmp.width * scale));
+      const h = Math.max(1, Math.round(bmp.height * scale));
       canvas = document.createElement('canvas');                   // 最初から縮小サイズで作る（iOSのCanvas面積対策）
       canvas.width = w; canvas.height = h;
       const ctx = canvas.getContext('2d');
