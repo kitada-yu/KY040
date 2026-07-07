@@ -24,6 +24,23 @@
     --danger-border: #eab8b4;
     --danger-text: #8a2b22;
     --radius: 8px;
+
+    /* 文字サイズ（名前付き4スケール。全テキストはこの4つのいずれかを使う） */
+    --fs-title: 18px;  /* Title: ページ見出し */
+    --fs-label: 14px;  /* Label: 操作・ラベル・強調の数字 */
+    --fs-body:  13px;  /* Body/Sub: 本文・説明・注記（濃さ=primary/secondary/mutedで主従） */
+    --fs-cap:   11px;  /* Caption: バッジ・番号・表ヘッダ */
+
+    /* 派生色（旧・直書きを変数化。値は従来どおり） */
+    --accent-bg: #eef3f8;                /* 選択・強調の下地 */
+    --ok-bg: #eef5ef;                    /* OK枠 背景 */
+    --ok-border: #cfe0d3;                /* OK枠 罫線 */
+    --warn-strong: #c99a2e;              /* 注意枠の強調線 */
+    --overlay: rgba(26,26,24,0.72);      /* 画像上の黒ラベル */
+    --on-accent: #ffffff;                /* 色地の上の白文字・つまみ */
+    --shadow-sm:  0 1px 3px rgba(0,0,0,0.03);   /* パネル */
+    --shadow-key: 0 1px 2px rgba(0,0,0,0.25);   /* トグルつまみ */
+    --shadow-pop: 0 10px 28px rgba(0,0,0,0.20); /* ドラッグ中ゴースト */
   }
   * { box-sizing: border-box; }
   body {
@@ -35,8 +52,8 @@
     padding: 1.5rem 1rem 3rem;
     -webkit-text-size-adjust: 100%;
   }
-  h1 { font-size: 18px; font-weight: 600; margin: 0 0 .35rem; }
-  .subtitle { font-size: 13px; color: var(--text-secondary); margin: 0 0 1.5rem; line-height: 1.6; }
+  h1 { font-size: var(--fs-title); font-weight: 600; margin: 0 0 .35rem; }
+  .subtitle { font-size: var(--fs-body); color: var(--text-secondary); margin: 0 0 1.5rem; line-height: 1.6; }
 
   button {
     font-family: inherit;
@@ -56,18 +73,18 @@
     display: inline-flex; align-items: center; gap: 8px;
     padding: 9px 16px; border: 0.5px solid var(--border-strong);
     border-radius: var(--radius); background: var(--surface-2); cursor: pointer;
-    font-size: 14px; font-weight: 500;
+    font-size: var(--fs-label); font-weight: 500;
   }
   .file-label:hover { background: var(--surface-1); }
   .ghost-btn {
     display: inline-flex; align-items: center; gap: 6px;
-    padding: 9px 14px; font-size: 13px; color: var(--text-secondary);
+    padding: 9px 14px; font-size: var(--fs-body); color: var(--text-secondary);
   }
-  .status-text { font-size: 13px; color: var(--text-secondary); }
+  .status-text { font-size: var(--fs-body); color: var(--text-secondary); }
 
   /* 上限超過バナー（要件§9） */
   .banner {
-    border-radius: var(--radius); padding: 10px 14px; font-size: 13px;
+    border-radius: var(--radius); padding: 10px 14px; font-size: var(--fs-body);
     line-height: 1.55; margin-bottom: 1rem;
   }
   .banner[hidden] { display: none; }
@@ -94,7 +111,7 @@
     display: flex; align-items: center; justify-content: space-between; gap: 4px; min-height: 24px;
   }
   .fname {
-    font-size: 10px; color: var(--text-muted);
+    font-size: var(--fs-cap); color: var(--text-muted);
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
   .thumb-wrap { position: relative; }
@@ -107,8 +124,8 @@
   }
   .page-badge {
     position: absolute; left: 5px; bottom: 5px;
-    background: rgba(26,26,24,0.72); color: #fff;
-    font-size: 11px; line-height: 1; padding: 3px 7px; border-radius: 999px;
+    background: var(--overlay); color: var(--on-accent);
+    font-size: var(--fs-cap); line-height: 1; padding: 3px 7px; border-radius: 999px;
   }
   .card-foot {
     display: flex; align-items: center; justify-content: space-between;
@@ -138,26 +155,26 @@
 
   .drag-ghost {
     position: fixed; z-index: 1000; margin: 0; pointer-events: none;
-    opacity: 0.92; box-shadow: 0 10px 28px rgba(0,0,0,0.20);
+    opacity: 0.92; box-shadow: var(--shadow-pop);
     background: var(--surface-2); border: 0.5px solid var(--border-strong);
     border-radius: var(--radius);
   }
 
   .empty-hint {
     border: 1px dashed var(--border-strong); border-radius: var(--radius);
-    padding: 2rem 1rem; text-align: center; color: var(--text-muted); font-size: 13px;
+    padding: 2rem 1rem; text-align: center; color: var(--text-muted); font-size: var(--fs-body);
     margin: 1.25rem 0 1.5rem;
   }
 
   /* 共通: プライマリ / アクセントボタン */
   .primary-btn {
     display: inline-flex; align-items: center; gap: 7px;
-    padding: 10px 18px; font-size: 14px; font-weight: 500;
+    padding: 10px 18px; font-size: var(--fs-label); font-weight: 500;
     border: 0.5px solid var(--border-strong); border-radius: var(--radius);
     background: var(--surface-2);
   }
   .primary-btn svg { width: 16px; height: 16px; }
-  .btn-accent { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .btn-accent { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
   .btn-accent:hover:not(:disabled) { background: var(--accent-strong); }
   .btn-accent:disabled { opacity: 0.45; }
 
@@ -165,13 +182,13 @@
   .panel {
     background: var(--surface-2); border: 0.5px solid var(--border);
     border-radius: var(--radius); padding: 1.1rem 1.15rem 1.2rem;
-    box-shadow: 0 1px 3px rgba(0,0,0,0.03);
+    box-shadow: var(--shadow-sm);
   }
   .settings { margin-top: 1.5rem; }
   .results  { margin-top: 1.25rem; }
   .results[hidden] { display: none; }
   .section-title {
-    font-size: 13px; font-weight: 600; color: var(--text-secondary);
+    font-size: var(--fs-body); font-weight: 600; color: var(--text-secondary);
     letter-spacing: .02em; margin: 0 0 1rem; padding-bottom: .55rem;
     border-bottom: 1px solid var(--border);
   }
@@ -180,33 +197,41 @@
   .setting-row:last-of-type { margin-bottom: .6rem; }
   .setting-label {
     display: flex; align-items: center; justify-content: space-between;
-    gap: 12px; font-size: 14px; font-weight: 600; color: var(--text-primary);
+    gap: 12px; font-size: var(--fs-label); font-weight: 600; color: var(--text-primary);
     min-height: 30px;
   }
   label.setting-label { cursor: pointer; }
 
-  /* 画質スライダー */
-  .slider-ends { display: flex; justify-content: space-between; font-size: 11px; color: var(--text-muted); margin: 8px 2px 0; }
-  input[type=range].quality {
-    width: 100%; height: 44px; -webkit-appearance: none; appearance: none;
-    background: transparent; margin: 0; cursor: pointer; display: block;
+  /* 画質比較表（行=画質・列=項目のラジオ選択。旧スライダーを置換） */
+  .quality-table-wrap {
+    margin-top: 8px; overflow-x: auto; -webkit-overflow-scrolling: touch;
+    border: 0.5px solid var(--border); border-radius: var(--radius);
   }
-  input[type=range].quality::-webkit-slider-runnable-track { height: 6px; border-radius: 999px; background: var(--border-strong); }
-  input[type=range].quality::-webkit-slider-thumb {
-    -webkit-appearance: none; width: 24px; height: 24px; margin-top: -9px;
-    border-radius: 50%; background: var(--accent); border: 3px solid #fff;
-    box-shadow: 0 1px 3px rgba(0,0,0,0.3); cursor: pointer;
+  .quality-table {
+    width: 100%; min-width: 460px; border-collapse: collapse;
+    font-size: var(--fs-body); line-height: 1.5;
   }
-  input[type=range].quality::-moz-range-track { height: 6px; border-radius: 999px; background: var(--border-strong); }
-  input[type=range].quality::-moz-range-thumb {
-    width: 24px; height: 24px; border-radius: 50%; background: var(--accent);
-    border: 3px solid #fff; box-shadow: 0 1px 3px rgba(0,0,0,0.3); cursor: pointer;
+  .quality-table th {
+    font-size: var(--fs-cap); font-weight: 600; color: var(--text-secondary);
+    text-align: left; padding: 8px 10px; vertical-align: bottom;
+    background: var(--surface-1); border-bottom: 1px solid var(--border); white-space: nowrap;
   }
-  .slider-stops { display: flex; justify-content: space-between; margin: 2px 0 0; }
-  .slider-stops span { flex: 1; text-align: center; font-size: 12px; color: var(--text-muted); }
-  .slider-stops span:first-child { text-align: left; }
-  .slider-stops span:last-child { text-align: right; }
-  .slider-stops span.active { color: var(--accent); font-weight: 700; }
+  .quality-table th.qt-lose { color: var(--tip-lose); }
+  .quality-table td {
+    padding: 9px 10px; vertical-align: top;
+    border-top: 0.5px solid var(--border); color: var(--text-primary);
+  }
+  .quality-table tbody tr:first-child td { border-top: none; }
+  .qt-pick { width: 1%; white-space: nowrap; }
+  .qt-radio { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; }
+  .qt-radio input { accent-color: var(--accent); width: 17px; height: 17px; margin: 0; flex: none; cursor: pointer; }
+  .qt-name { font-size: var(--fs-body); font-weight: 600; color: var(--text-primary); }
+  .qt-row { cursor: pointer; transition: background .12s; }
+  .qt-row:hover { background: var(--surface-1); }
+  .qt-row.selected { background: var(--accent-bg); }
+  .qt-row.selected td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+  .qt-row.selected .qt-name { color: var(--accent-strong); }
+  .quality-note { font-size: var(--fs-body); color: var(--tip-keep); margin: 8px 2px 0; line-height: 1.5; }
 
   /* トグル（スイッチ型） */
   .toggle { position: relative; display: inline-flex; align-items: center; flex: none; }
@@ -220,33 +245,28 @@
   }
   .toggle .track::after {
     content: ''; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px;
-    border-radius: 50%; background: #fff; transition: transform .15s;
-    box-shadow: 0 1px 2px rgba(0,0,0,0.25);
+    border-radius: 50%; background: var(--on-accent); transition: transform .15s;
+    box-shadow: var(--shadow-key);
   }
   .toggle input:checked + .track { background: var(--accent); }
   .toggle input:checked + .track::after { transform: translateX(18px); }
   .toggle input:focus-visible + .track { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-  /* tips（本ツールの中核: 常時表示） */
+  /* tips（トグルの説明。常時表示。font-size未指定だと既定16pxを継ぐため明示） */
   .tips {
     border: 0.5px solid var(--border); border-left: 3px solid var(--border-strong);
     border-radius: 6px; background: var(--surface-1);
     padding: .7rem .85rem; margin-top: .6rem;
+    font-size: var(--fs-body); line-height: 1.55; color: var(--text-primary);
   }
-  .tips.warning { background: var(--warn-bg); border-color: var(--warn-border); border-left-color: #c99a2e; }
-  .tips-row { font-size: 13px; line-height: 1.55; color: var(--text-primary); }
-  .tips-row + .tips-row { margin-top: 5px; }
-  .tips-key { font-weight: 600; color: var(--text-secondary); }
-  .tips-key::after { content: '：'; }
-  .tips-key.lose { color: var(--tip-lose); }
-  .tips-key.keep { color: var(--tip-keep); }
+  .tips.warning { background: var(--warn-bg); border-color: var(--warn-border); border-left-color: var(--warn-strong); }
   .tips-extra-warn {
     margin-top: 8px; padding-top: 7px; border-top: 1px dashed var(--warn-border);
-    color: var(--danger-text); font-weight: 600; font-size: 12.5px; line-height: 1.5;
+    color: var(--danger-text); font-weight: 600; font-size: var(--fs-body); line-height: 1.5;
   }
 
   /* 固定注記 */
-  .footnotes { font-size: 12px; color: var(--text-muted); line-height: 1.6; margin-top: .3rem; }
+  .footnotes { font-size: var(--fs-body); color: var(--text-muted); line-height: 1.6; margin-top: .3rem; }
 
   /* 書き出しアクション + 進捗 */
   .export-actions { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-top: 1.2rem; }
@@ -254,36 +274,36 @@
   .progress-wrap[hidden] { display: none; }
   .progress-track { height: 6px; border-radius: 999px; background: var(--border); overflow: hidden; }
   .progress-bar { height: 100%; width: 0%; background: var(--accent); transition: width .2s ease; }
-  .progress-text { font-size: 12px; color: var(--text-secondary); margin-top: 5px; }
+  .progress-text { font-size: var(--fs-body); color: var(--text-secondary); margin-top: 5px; }
 
   /* 書き出し結果 */
-  .result-size { font-size: 15px; font-weight: 600; }
-  .result-reduce-line { font-size: 13.5px; color: var(--text-secondary); margin-top: 4px; }
+  .result-size { font-size: var(--fs-label); font-weight: 600; }
+  .result-reduce-line { font-size: var(--fs-body); color: var(--text-secondary); margin-top: 4px; }
   .result-reduce { color: var(--tip-keep); font-weight: 600; }
   .raster-note {
-    font-size: 12.5px; color: var(--warn-text); background: var(--warn-bg);
+    font-size: var(--fs-body); color: var(--warn-text); background: var(--warn-bg);
     border: 0.5px solid var(--warn-border); border-radius: 6px;
     padding: 8px 10px; margin: .7rem 0 0; line-height: 1.5;
   }
   .raster-note[hidden] { display: none; }
   .lock-note {
-    font-size: 12.5px; border-radius: 6px; border: 0.5px solid;
+    font-size: var(--fs-body); border-radius: 6px; border: 0.5px solid;
     padding: 8px 10px; margin: .7rem 0 0; line-height: 1.5;
   }
-  .lock-note.ok { color: var(--tip-keep); background: #eef5ef; border-color: #cfe0d3; }
+  .lock-note.ok { color: var(--tip-keep); background: var(--ok-bg); border-color: var(--ok-border); }
   .lock-note.fail { color: var(--danger-text); background: var(--danger-bg); border-color: var(--danger-border); }
   .lock-note[hidden] { display: none; }
   .filename-row { display: flex; align-items: center; gap: 8px; margin: 1rem 0 .2rem; flex-wrap: wrap; }
-  .fn-label { font-size: 13px; color: var(--text-secondary); }
+  .fn-label { font-size: var(--fs-body); color: var(--text-secondary); }
   .filename-row input {
-    flex: 1; min-width: 160px; padding: 9px 12px; font: inherit; font-size: 14px;
+    flex: 1; min-width: 160px; padding: 9px 12px; font: inherit; font-size: var(--fs-label);
     border: 0.5px solid var(--border-strong); border-radius: var(--radius);
     background: var(--surface-1); color: var(--text-primary);
   }
-  .fn-ext { font-size: 14px; color: var(--text-muted); }
+  .fn-ext { font-size: var(--fs-label); color: var(--text-muted); }
   .results-actions { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-top: 1rem; }
   .preview-toggle {
-    background: none; border: none; color: var(--accent); font-size: 13px;
+    background: none; border: none; color: var(--accent); font-size: var(--fs-body);
     padding: 6px 0; display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
   }
   .preview-toggle:hover { background: none; text-decoration: underline; }
@@ -297,13 +317,13 @@
   .preview-cell { position: relative; }
   .preview-cell img { width: 100%; display: block; border: 0.5px solid var(--border); border-radius: 4px; }
   .preview-num {
-    position: absolute; left: 5px; bottom: 5px; background: rgba(26,26,24,0.72);
-    color: #fff; font-size: 11px; line-height: 1; padding: 3px 7px; border-radius: 999px;
+    position: absolute; left: 5px; bottom: 5px; background: var(--overlay);
+    color: var(--on-accent); font-size: var(--fs-cap); line-height: 1; padding: 3px 7px; border-radius: 999px;
   }
-  .preview-loading { color: var(--text-muted); font-size: 13px; padding: .5rem 0; }
+  .preview-loading { color: var(--text-muted); font-size: var(--fs-body); padding: .5rem 0; }
 
   @media (prefers-reduced-motion: reduce) {
-    .toggle .track, .toggle .track::after, .progress-bar, .pv-caret, .thumb-wrap img { transition: none; }
+    .toggle .track, .toggle .track::after, .progress-bar, .pv-caret, .thumb-wrap img, .qt-row { transition: none; }
   }
 </style>
 </head>
@@ -330,19 +350,26 @@
 
 <div id="banner" class="banner" hidden></div>
 
-<div id="emptyHint" class="empty-hint">まだPDFが追加されていません</div>
-<div id="grid" hidden></div>
-
-<!-- 書き出し設定エリア（要件§4・§7.5） -->
+<!-- 書き出し設定エリア（要件§4・§7.5。設定を先頭に表示し、ページ一覧はこの下） -->
 <section class="panel settings" id="settingsPanel">
   <h2 class="section-title">書き出し設定</h2>
 
   <div class="setting-row">
     <div class="setting-label"><span>画像の画質</span></div>
-    <div class="slider-ends"><span>軽さ優先</span><span>画質優先</span></div>
-    <input type="range" min="0" max="2" step="1" value="1" class="quality" id="qualitySlider" aria-label="画像の画質（軽量・標準・高画質）">
-    <div class="slider-stops" id="sliderStops"><span>軽量</span><span>標準</span><span>高画質</span></div>
-    <div class="tips" id="tipQualityBox"><div id="tipQuality"></div></div>
+    <div class="quality-table-wrap">
+      <table class="quality-table" aria-label="画像の画質">
+        <thead>
+          <tr>
+            <th scope="col" class="qt-pick">画質</th>
+            <th scope="col">起きること</th>
+            <th scope="col" class="qt-lose">犠牲になるもの</th>
+            <th scope="col">向いている用途</th>
+          </tr>
+        </thead>
+        <tbody id="qualityTbody"></tbody>
+      </table>
+    </div>
+    <p class="quality-note" id="qualityNote"></p>
   </div>
 
   <div class="setting-row">
@@ -384,6 +411,10 @@
     </div>
   </div>
 </section>
+
+<!-- ページ一覧（サムネイルグリッド）。要件§4の並び順を更新し、設定パネルの下に配置 -->
+<div id="emptyHint" class="empty-hint">まだPDFが追加されていません</div>
+<div id="grid" hidden></div>
 
 <!-- 書き出し結果エリア（要件§4・§7.4） -->
 <section class="panel results" id="results" hidden>
@@ -437,39 +468,34 @@ const LIMITS = { warnPages: 20, warnBytes: 50e6, dangerPages: 100, dangerBytes: 
 
 // tips確定文言（要件§7.5をそのまま使用）。{px}{dpi}{q} は QUALITY_PRESETS から埋め込む。
 const TIPS = {
+  // 画質は比較表（行=画質・列=項目）に静的表示。数値は QUALITY_PRESETS から {px}{dpi}{q} を埋め込む
   quality: [
-    { happens: '写真・イラスト画像を長辺{px}px（A4換算で約{dpi}dpi）まで縮小し、JPEG品質{q}%で保存し直します。ファイルは最も小さくなります',
-      sacrifices: '写真のきめ細かさ。画面では読めますが、印刷や拡大では粗さが目立ちます',
-      keeps: '文字（テキスト）と透過イラストはそのまま。ぼやけません',
-      use: 'LINE・メールでの共有、画面で読むだけのお便り' },
-    { happens: '写真を長辺{px}px（A4換算で約{dpi}dpi）まで縮小し、JPEG品質{q}%で保存し直します',
-      sacrifices: '写真を大きく拡大したときの鮮明さ。ふつうに読む分にはほとんど気づきません',
-      keeps: '文字と透過イラストは無劣化',
-      use: '迷ったらこれ。配布・保管の標準設定' },
-    { happens: '写真を長辺{px}px（A4換算で約{dpi}dpi）まで縮小し、JPEG品質{q}%で保存し直します。もともと小さい画像は変わりません',
-      sacrifices: 'ほぼありません。そのぶんファイルサイズはあまり減りません',
-      keeps: '文字と透過イラスト。印刷品質もほぼ維持されます',
+    { happens: '長辺{px}px（約{dpi}dpi）・JPEG品質{q}%で圧縮。最も小さくなります',
+      sacrifices: '写真のきめ細かさ（印刷・拡大では粗さが目立つ）',
+      use: 'LINE・メール共有、画面で読むお便り' },
+    { happens: '長辺{px}px（約{dpi}dpi）・JPEG品質{q}%で圧縮',
+      sacrifices: '拡大時の鮮明さ（ふつうに読む分には気づかない程度）',
+      use: '迷ったらこれ。配布・保管の標準' },
+    { happens: '長辺{px}px（約{dpi}dpi）・JPEG品質{q}%で圧縮。小さい画像は変わりません',
+      sacrifices: 'ほぼなし（そのぶんサイズはあまり減らない）',
       use: 'プリンタで印刷して配るお便り' },
   ],
+  qualityKeepNote: 'どの画質でも、文字（テキスト）と透過イラストは劣化しません',
+  // トグルは短い1〜2行の常時表示tips（em は強調表示する要点）
   stripInfo: {
-    happens: '作成者名・作成日時などの文書情報、編集ソフト用のメタデータ、埋め込みサムネイルを取り除きます（数KB〜数百KB）',
-    sacrifices: 'なし。見た目・印刷結果は変わりません',
-    keeps: 'ページの内容すべて',
-    use: '常にONで問題ありません。作成者情報を残したいときだけOFFに',
+    text: '作成者名・日時などの隠れた情報を削除します（見た目・印刷は変わりません）。基本はONのまま、作成者情報を残したいときだけOFFに',
   },
   rasterize: {
-    happens: '各ページ全体を1枚の写真（JPEG）に変換します。解像度・品質は上の画質スライダーの設定を使います',
-    sacrifices: '文字の検索・コピーができなくなります。拡大すると文字も粗く見えます。透過イラストは背景と一体化します（見た目は維持）',
-    keeps: '見た目のレイアウト・ページ順・回転',
-    use: '通常の圧縮でサイズが減らないとき（複雑なイラスト・特殊な画像形式のPDF）の最終手段',
-    lightWarning: '画質「軽量」との組み合わせでは、文字がかなり読みにくくなります',
+    pre: '各ページを1枚の写真に変換します。',
+    em: '文字の検索・コピーができなくなり',
+    post: '、拡大すると粗くなります。通常の圧縮でサイズが減らないときの最終手段です',
+    lightWarning: '画質「軽量」と併用すると、文字がかなり読みにくくなります',
   },
-  // 発行版=編集ロック（要件§7.6確定文言）
+  // 発行版=編集ロック（要件§7.6。正直さ重視で要点は残す）
   lock: {
-    happens: 'Acrobatなど多くのソフトで、編集・ページの入れ替えがロックされます',
-    sacrificesPre: 'このツール自身でも再編集できなくなります。',
-    sacrificesEm: '元の編集用PDFを必ず別に保管してください',
-    note: 'ロックは閲覧ソフトが尊重する「約束事」で、技術的には解除可能です。本気の改ざん対策ではなく「これは確定版」という意思表示として使ってください',
+    pre: '編集・ページの入れ替えがロックされます。このツールでも再編集できなくなるので、',
+    em: '元の編集用PDFは別に保管してください',
+    post: '。※閲覧ソフト任せの約束事で技術的には解除可能（＝「確定版」という意思表示）',
   },
   footnotes: [
     '※書き出し時には常に、編集履歴などの見えないデータを整理します',
@@ -521,11 +547,10 @@ const statusText     = document.getElementById('statusText');
 const banner         = document.getElementById('banner');
 const pageCountEl     = document.getElementById('pageCount');
 // 設定UI
-const qualitySlider  = document.getElementById('qualitySlider');
-const sliderStops    = Array.from(document.getElementById('sliderStops').children);
+const qualityTbody   = document.getElementById('qualityTbody');
+const qualityNote    = document.getElementById('qualityNote');
 const stripToggle    = document.getElementById('stripToggle');
 const rasterToggle   = document.getElementById('rasterToggle');
-const tipQuality     = document.getElementById('tipQuality');
 const tipStrip       = document.getElementById('tipStrip');
 const tipRaster      = document.getElementById('tipRaster');
 const tipRasterBox   = document.getElementById('tipRasterBox');
@@ -833,44 +858,62 @@ function fillNums(s, preset) {
           .replace('{dpi}', preset.dpiNote)
           .replace('{q}', Math.round(preset.jpegQuality * 100));
 }
-function tipRowsHtml(t, preset) {
-  const happens = preset ? fillNums(t.happens, preset) : t.happens;
-  return tipRow('起きること', happens, '')
-       + tipRow('犠牲になるもの', t.sacrifices, 'lose')
-       + tipRow('犠牲にならないもの', t.keeps, 'keep')
-       + tipRow('向いている用途', t.use, '');
+
+// 画質比較表を一度だけ描画（比較のため全段を常時表示。切替時は行ハイライトのみ更新）
+function renderQualityTable() {
+  qualityTbody.innerHTML = TIPS.quality.map((t, i) => {
+    const preset = QUALITY_PRESETS[i];
+    const sel = i === settings.quality ? ' selected' : '';
+    const checked = i === settings.quality ? ' checked' : '';
+    return '<tr class="qt-row' + sel + '" data-q="' + i + '">'
+      + '<td class="qt-pick"><label class="qt-radio">'
+        + '<input type="radio" name="quality" value="' + i + '" id="q' + i + '"' + checked + '>'
+        + '<span class="qt-name">' + escapeHtml(preset.label) + '</span></label></td>'
+      + '<td>' + escapeHtml(fillNums(t.happens, preset)) + '</td>'
+      + '<td>' + escapeHtml(t.sacrifices) + '</td>'
+      + '<td>' + escapeHtml(t.use) + '</td>'
+      + '</tr>';
+  }).join('');
+  qualityNote.textContent = TIPS.qualityKeepNote;
 }
-function tipRow(key, val, cls) {
-  return '<div class="tips-row"><span class="tips-key ' + cls + '">' + key + '</span>' + escapeHtml(val) + '</div>';
+function highlightQualityRow() {
+  qualityTbody.querySelectorAll('.qt-row').forEach(r => {
+    r.classList.toggle('selected', +r.dataset.q === settings.quality);
+  });
+}
+
+// トグルtips（短い常時表示。em は要点を強調。値は定数のみ＝XSS懸念なし）
+function emphHtml(t) {
+  return escapeHtml(t.pre || '') + '<strong>' + escapeHtml(t.em) + '</strong>' + escapeHtml(t.post || '');
 }
 function renderTips() {
-  const q = settings.quality;
-  const preset = QUALITY_PRESETS[q];
-  tipQuality.innerHTML = tipRowsHtml(TIPS.quality[q], preset);
-  sliderStops.forEach((el, i) => el.classList.toggle('active', i === q));
+  tipStrip.textContent = TIPS.stripInfo.text;
 
-  tipStrip.innerHTML = tipRowsHtml(TIPS.stripInfo);
-
-  let rhtml = tipRowsHtml(TIPS.rasterize);
-  if (settings.rasterize && q === 0) {
+  let rhtml = emphHtml(TIPS.rasterize);
+  if (settings.rasterize && settings.quality === 0) {
     rhtml += '<div class="tips-extra-warn">' + escapeHtml(TIPS.rasterize.lightWarning) + '</div>';
   }
   tipRaster.innerHTML = rhtml;
   tipRasterBox.classList.toggle('warning', settings.rasterize);
 
-  // 発行版tips（§7.6は「起きること・犠牲になるもの・注意」の3行構成）
-  const lk = TIPS.lock;
-  tipLock.innerHTML =
-    tipRow('起きること', lk.happens, '')
-    + '<div class="tips-row"><span class="tips-key lose">犠牲になるもの</span>'
-      + escapeHtml(lk.sacrificesPre) + '<strong>' + escapeHtml(lk.sacrificesEm) + '</strong></div>'
-    + tipRow('注意', lk.note, 'lose');
+  tipLock.innerHTML = emphHtml(TIPS.lock);
   tipLockBox.classList.toggle('warning', settings.lock);
 }
 
-qualitySlider.addEventListener('input', () => {
-  settings.quality = +qualitySlider.value;
-  renderTips(); // 文言のDOM書換のみ
+// 画質選択（ラジオ変更・行クリックの両方から呼ぶ。idempotent）
+function selectQuality(q) {
+  settings.quality = q;
+  highlightQualityRow();
+  renderTips(); // 強力圧縮×軽量の追加警告を再評価
+}
+qualityTbody.addEventListener('change', (e) => {
+  if (e.target.name === 'quality') selectQuality(+e.target.value);
+});
+qualityTbody.addEventListener('click', (e) => {
+  const row = e.target.closest('.qt-row');
+  if (!row) return;
+  const radio = row.querySelector('input[name="quality"]');
+  if (radio && !radio.checked) { radio.checked = true; selectQuality(+radio.value); }
 });
 stripToggle.addEventListener('change', () => { settings.stripInfo = stripToggle.checked; });
 rasterToggle.addEventListener('change', () => {
@@ -1313,6 +1356,7 @@ function escapeAttr(s) { return escapeHtml(s); }
 
 // 初期描画
 footnotesEl.innerHTML = TIPS.footnotes.map(f => '<div>' + escapeHtml(f) + '</div>').join('');
+renderQualityTable();
 renderTips();
 renderGrid();
 updateStatus();
