@@ -1284,8 +1284,8 @@ function collectImageTargets(doc) {
 async function recompressImages(doc, preset, onProgress) {
   const targets = collectImageTargets(doc);
   if (!targets.length) return;
-  // 暫定: 文書内最大ページの長辺×目標dpi を上限（Task 3で実配置測定=B方式に置換）
-  let docMaxPageLongPt = 0;
+  const placements = measureImagePlacements(doc);                  // 安全網1: 実配置（B方式）
+  let docMaxPageLongPt = 0;                                        // 安全網2: 最大ページ基準
   for (const pg of doc.getPages()) {
     const s = pg.getSize();
     docMaxPageLongPt = Math.max(docMaxPageLongPt, s.width, s.height);
@@ -1297,8 +1297,16 @@ async function recompressImages(doc, preset, onProgress) {
     try {
       const orig = stream.getContents();                           // Filter適用前の生バイト＝JPEGそのもの
       bmp = await createImageBitmap(new Blob([orig], { type: 'image/jpeg' }));
-      const needLong = docMaxPageLongPt / 72 * preset.dpi;
-      let scale = Math.min(1, needLong / Math.max(bmp.width, bmp.height));
+      const p = placements.get(ref.tag);
+      let scale;
+      if (p && (p.maxWpt > 0 || p.maxHpt > 0)) {                   // 実配置寸法(pt)→必要px
+        const needW = p.maxWpt / 72 * preset.dpi;
+        const needH = p.maxHpt / 72 * preset.dpi;
+        scale = Math.min(1, Math.max(needW / bmp.width, needH / bmp.height));
+      } else {                                                     // 配置不明: 大きめに残す安全側
+        const needLong = docMaxPageLongPt / 72 * preset.dpi;
+        scale = Math.min(1, needLong / Math.max(bmp.width, bmp.height));
+      }
       scale = Math.min(scale, Math.sqrt(MAX_CANVAS_AREA / (bmp.width * bmp.height)));
       const w = Math.max(1, Math.round(bmp.width * scale));
       const h = Math.max(1, Math.round(bmp.height * scale));
