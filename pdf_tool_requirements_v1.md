@@ -258,7 +258,7 @@ Acrobatの「発行版」に相当する、編集をロックしたPDFの書き�
 表示順序 = 配列の並び順とし、並び替えを配列操作だけで表現する。
 
 書き出し設定は独立したオブジェクトで管理する:
-`{ quality: 0|1|2（軽量/標準/高画質）, stripInfo: boolean, rasterize: boolean }`
+`{ quality: 0|1|2|3（最小/軽量/標準/高画質。既定=2=標準）, stripInfo: boolean, rasterize: boolean }`
 
 ## 9. エラーハンドリング方針
 
