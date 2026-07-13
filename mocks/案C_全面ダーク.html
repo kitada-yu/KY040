@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>モック案C｜全面ダーク — PDF編集・圧縮ツール</title>
+<style>
+  /* ============ 案C: 全面ダーク ============
+     画面全体を暗いプロツール風に。紙面のホワイトが最も強いコントラストになる */
+  :root {
+    --bg: #1b1d20;
+    --panel: #242629;
+    --border: #33363b;
+    --border-strong: #45484e;
+    --ink: #e9e9e7;
+    --ink-2: #b0b1af;
+    --ink-3: #7f8082;
+    --accent: #5f9fe0;
+    --accent-strong: #7cb1ea;
+    --accent-bg: #2a3b50;
+    --good: #7fc79a;
+    --deck: #151619;
+    --deck-well: #101114;
+    --radius: 8px;
+    --fs-title: 15px; --fs-label: 13.5px; --fs-body: 12.5px; --fs-cap: 11px;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif;
+    font-size: var(--fs-body); overflow: hidden;
+  }
+  button { font-family: inherit; cursor: pointer; }
+
+  /* ---- ヘッダーバー ---- */
+  .bar {
+    height: 52px; display: flex; align-items: center; gap: 14px;
+    padding: 0 16px; background: var(--panel); border-bottom: 1px solid #0e0f11;
+  }
+  .brand { display: flex; align-items: center; gap: 9px; font-size: var(--fs-title); font-weight: 700; letter-spacing: .01em; margin-right: 6px; }
+  .brand-mark {
+    width: 26px; height: 26px; border-radius: 7px; background: var(--accent);
+    color: #10131a; display: inline-flex; align-items: center; justify-content: center;
+    font-size: 13px; font-weight: 800;
+  }
+  .btn {
+    display: inline-flex; align-items: center; gap: 7px; padding: 8px 14px;
+    border-radius: var(--radius); border: 1px solid var(--border-strong);
+    background: #2d3034; color: var(--ink); font-size: var(--fs-label); font-weight: 600;
+  }
+  .btn-file { background: var(--accent); border-color: var(--accent); color: #10131a; font-weight: 700; }
+  .btn-ghost { border-color: transparent; background: none; color: var(--ink-2); font-weight: 500; }
+  .status { color: var(--ink-3); font-size: var(--fs-body); }
+  .tabs { margin-left: auto; display: flex; background: #17181b; border-radius: 10px; padding: 3px; gap: 2px; }
+  .tab {
+    border: none; background: none; padding: 7px 18px; border-radius: 8px;
+    font-size: var(--fs-label); font-weight: 600; color: var(--ink-2);
+  }
+  .tab.active { background: #33363c; color: var(--ink); box-shadow: 0 1px 3px rgba(0,0,0,.4); }
+  .tab-count {
+    display: inline-block; min-width: 17px; padding: 1px 5px; margin-left: 4px;
+    border-radius: 999px; background: var(--accent-bg); color: var(--accent-strong);
+    font-size: var(--fs-cap); font-weight: 700;
+  }
+
+  /* ---- シェル ---- */
+  .shell { height: calc(100vh - 52px); }
+  .view-export { display: grid; grid-template-columns: 390px 1fr; height: 100%; }
+  /* display指定がhidden属性に勝ってしまうため明示的に上書き（本実装でも必須） */
+  .view-export[hidden], .view-pages[hidden] { display: none; }
+
+  /* ---- 左: 設定 ---- */
+  .side { background: var(--panel); border-right: 1px solid #0e0f11; padding: 14px 18px 16px; overflow-y: auto; display: flex; flex-direction: column; }
+  .side h2 { font-size: var(--fs-cap); font-weight: 700; color: var(--ink-3); letter-spacing: .1em; margin: 0 0 12px; }
+  .row { margin-bottom: 13px; }
+  .row-flex { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .lbl { font-size: var(--fs-label); font-weight: 600; display: inline-flex; align-items: center; gap: 7px; }
+  .help { width: 17px; height: 17px; border-radius: 50%; border: 1px solid var(--border-strong); background: none; color: var(--ink-3); font-size: 10px; font-weight: 700; line-height: 1; padding: 0; }
+  .toggle { width: 40px; height: 24px; border-radius: 999px; background: var(--border-strong); position: relative; flex: none; }
+  .toggle::after { content: ''; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #d9dadc; box-shadow: 0 1px 2px rgba(0,0,0,.5); }
+  .toggle.on { background: var(--accent); }
+  .toggle.on::after { left: auto; right: 3px; background: #10131a; }
+  .chips { display: flex; gap: 6px; align-items: center; margin-top: 8px; }
+  .chip { padding: 5px 12px; border-radius: 999px; border: 1px solid var(--border-strong); background: none; font-size: var(--fs-body); font-weight: 600; color: var(--ink-2); }
+  .chip.sel { background: var(--accent-bg); border-color: var(--accent); color: var(--accent-strong); box-shadow: inset 0 0 0 1px var(--accent); }
+  .slider-row { margin: 11px 0 0; }
+  .slider-head { display: flex; justify-content: space-between; align-items: baseline; }
+  .slider-name { font-size: var(--fs-body); font-weight: 600; }
+  .slider-sub { font-size: var(--fs-cap); color: var(--ink-3); font-weight: 400; margin-left: 6px; }
+  .slider-val { font-size: var(--fs-label); font-weight: 700; color: var(--accent-strong); font-variant-numeric: tabular-nums; }
+  .track { height: 5px; border-radius: 999px; background: #383b40; margin-top: 8px; position: relative; }
+  .track .fill { position: absolute; inset: 0 auto 0 0; border-radius: 999px; background: var(--accent); }
+  .track .knob { position: absolute; top: 50%; transform: translate(-50%, -50%); width: 18px; height: 18px; border-radius: 50%; background: #e6e7e9; border: 2px solid var(--accent); box-shadow: 0 1px 3px rgba(0,0,0,.5); }
+  .note-keep { color: var(--good); font-size: var(--fs-cap); margin-top: 9px; }
+  .divider { border: none; border-top: 1px solid var(--border); margin: 4px 0 13px; }
+  .export-btn {
+    width: 100%; padding: 11px; border-radius: var(--radius); border: none;
+    background: var(--accent); color: #10131a; font-size: 14px; font-weight: 800;
+    display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 2px;
+  }
+  .pagecount { text-align: center; color: var(--ink-3); font-size: var(--fs-cap); margin-top: 7px; }
+
+  .result-card {
+    margin-top: 12px; border: 1px solid var(--border); border-left: 3px solid var(--good);
+    border-radius: var(--radius); padding: 11px 13px; background: #202226;
+  }
+  .result-card .cap { font-size: var(--fs-cap); font-weight: 700; color: var(--ink-3); letter-spacing: .08em; margin-bottom: 6px; }
+  .result-size { font-size: var(--fs-label); font-weight: 700; font-variant-numeric: tabular-nums; }
+  .result-reduce { color: var(--good); font-weight: 700; font-size: var(--fs-body); margin-top: 2px; }
+  .fname { display: flex; align-items: center; gap: 6px; margin-top: 9px; }
+  .fname input { flex: 1; min-width: 0; padding: 7px 9px; border: 1px solid var(--border-strong); border-radius: 6px; font: inherit; background: #1a1c1f; color: var(--ink); }
+  .fname .ext { color: var(--ink-3); }
+  .dl-btn { width: 100%; margin-top: 9px; padding: 9px; border-radius: 7px; border: 1px solid var(--accent); background: var(--accent-bg); color: var(--accent-strong); font-weight: 700; font-size: var(--fs-label); }
+
+  /* ---- 右: プレビュー作業台 ---- */
+  .deck {
+    background: radial-gradient(120% 90% at 50% 0%, #1c1e22 0%, var(--deck) 55%);
+    display: flex; flex-direction: column; min-width: 0;
+  }
+  .deck-bar { display: flex; align-items: center; gap: 12px; padding: 11px 18px; color: var(--ink-3); font-size: var(--fs-body); }
+  .deck-bar .sel { background: #26282c; border: 1px solid var(--border-strong); color: var(--ink); border-radius: 7px; padding: 6px 10px; font-size: var(--fs-body); }
+  .deck-bar .zoom-track { width: 130px; height: 4px; background: #383b40; border-radius: 999px; position: relative; }
+  .deck-bar .zoom-track .knob { position: absolute; left: 40%; top: 50%; transform: translate(-50%,-50%); width: 14px; height: 14px; border-radius: 50%; background: #dfe0e2; }
+  .deck-bar .zoomval { color: var(--ink); font-weight: 700; font-variant-numeric: tabular-nums; }
+  .fit-btn { border: 1px solid var(--border-strong); background: none; color: var(--ink-2); border-radius: 999px; padding: 4px 12px; font-size: var(--fs-cap); font-weight: 600; }
+  .deck-help { margin-left: auto; }
+
+  .panes { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 16px; padding: 2px 18px 8px; min-height: 0; }
+  .pane { display: flex; flex-direction: column; min-height: 0; }
+  .pane-cap { font-size: var(--fs-cap); font-weight: 700; color: var(--ink-3); letter-spacing: .08em; margin-bottom: 7px; }
+  .pane-cap b { color: var(--ink); }
+  .pane-cap .cfg { font-weight: 400; margin-left: 6px; }
+  .pane-well { flex: 1; background: var(--deck-well); border: 1px solid #26282c; border-radius: 10px; display: flex; align-items: center; justify-content: center; min-height: 0; padding: 14px; }
+  .paper {
+    height: 100%; aspect-ratio: 210 / 297; background: #fff; border-radius: 2px;
+    box-shadow: 0 14px 38px rgba(0,0,0,.7), 0 2px 8px rgba(0,0,0,.55);
+    padding: 7% 8%; display: flex; flex-direction: column; gap: 4.5%;
+  }
+  .p-head { height: 11%; background: linear-gradient(135deg, #e8710a, #f2a541); border-radius: 3px; display: flex; align-items: center; padding: 0 7%; color: #fff; font-weight: 800; font-size: clamp(8px, 1.1vw, 14px); letter-spacing: .05em; }
+  .p-photo { height: 30%; border-radius: 3px; background:
+      radial-gradient(60% 90% at 30% 25%, #9fc3e2 0%, transparent 60%),
+      radial-gradient(70% 80% at 75% 70%, #6a9c62 0%, transparent 55%),
+      linear-gradient(180deg, #b7d3e8 0%, #88b087 60%, #5d8657 100%);
+  }
+  .p-photo.rough { filter: blur(.7px) saturate(.92); }
+  .p-lines { flex: 1; background: repeating-linear-gradient(to bottom, #3a3a3a 0 2px, transparent 2px 9px); opacity: .75; border-radius: 1px; }
+  .p-lines.short { width: 72%; }
+  .p-foot { height: 6%; display: flex; gap: 4%; }
+  .p-foot i { flex: 1; background: #d9d9d4; border-radius: 2px; }
+
+  /* ---- 容量メーター（見せ場） ---- */
+  .deck-foot { padding: 10px 18px 14px; color: var(--ink-3); }
+  .meter-line { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
+  .meter-line .from { font-size: 14px; color: var(--ink); font-variant-numeric: tabular-nums; }
+  .meter-line .arrow { color: var(--ink-3); }
+  .meter-line .to { font-size: 21px; font-weight: 800; color: var(--good); font-variant-numeric: tabular-nums; }
+  .meter-line .pct { font-size: var(--fs-label); font-weight: 700; color: var(--good); }
+  .meter-track { height: 6px; border-radius: 999px; background: #33363b; margin-top: 8px; overflow: hidden; }
+  .meter-fill { height: 100%; width: 34%; border-radius: 999px; background: linear-gradient(90deg, #5da97f, #8fd3a9); }
+  .meter-note { font-size: var(--fs-cap); margin-top: 7px; }
+
+  /* ---- ページ編集タブ ---- */
+  .view-pages { height: 100%; overflow-y: auto; padding: 18px 22px; background: var(--deck); }
+  .pages-hint { color: var(--ink-3); font-size: var(--fs-body); margin: 0 0 14px; }
+  .pgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 14px; }
+  .pcard { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 7px; }
+  .pcard .mini { aspect-ratio: 210/297; background: #fff; border-radius: 4px; padding: 9% 10%; display: flex; flex-direction: column; gap: 6%; box-shadow: 0 4px 14px rgba(0,0,0,.4); }
+  .pcard .mini .b1 { height: 12%; background: linear-gradient(135deg, #e8710a, #f2a541); border-radius: 2px; }
+  .pcard .mini .b2 { height: 30%; background: linear-gradient(160deg, #b7d3e8, #7fa87c); border-radius: 2px; }
+  .pcard .mini .b3 { flex: 1; background: repeating-linear-gradient(to bottom, #444 0 1.5px, transparent 1.5px 7px); opacity: .7; }
+  .pcard-foot { display: flex; align-items: center; justify-content: space-between; margin-top: 7px; color: var(--ink-3); }
+  .pcard-foot .num { font-size: var(--fs-cap); font-weight: 700; background: var(--accent-bg); color: var(--accent-strong); border-radius: 999px; padding: 2px 8px; }
+  .pcard-foot .ops { display: flex; gap: 4px; font-size: 12px; }
+  .pcard-foot .ops span { width: 24px; height: 24px; border: 1px solid var(--border-strong); border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; background: #2d3034; }
+
+  .mock-badge {
+    position: fixed; right: 14px; bottom: 12px; z-index: 50;
+    background: #000; color: #fff; font-size: 11px; font-weight: 700;
+    border: 1px solid #444; border-radius: 999px; padding: 6px 14px; opacity: .85; letter-spacing: .06em;
+  }
+</style>
+</head>
+<body>
+
+<header class="bar">
+  <div class="brand"><span class="brand-mark">P</span>PDF編集・圧縮ツール</div>
+  <button class="btn btn-file">⬆ PDFを追加</button>
+  <button class="btn btn-ghost">↺ 最初からやり直す</button>
+  <span class="status">2個のファイル / 合計8ページ</span>
+  <nav class="tabs">
+    <button class="tab active" data-view="export">書き出し</button>
+    <button class="tab" data-view="pages">ページ編集<span class="tab-count">8</span></button>
+  </nav>
+</header>
+
+<main class="shell">
+
+  <!-- ========== タブ1: 書き出し ========== -->
+  <section class="view-export" id="view-export">
+    <aside class="side">
+      <h2>書き出し設定</h2>
+
+      <div class="row row-flex">
+        <span class="lbl">強力圧縮：ページを画像化 <button class="help">?</button></span>
+        <span class="toggle"></span>
+      </div>
+
+      <hr class="divider">
+
+      <div class="row">
+        <span class="lbl">画像の画質 <button class="help">?</button></span>
+        <div class="chips">
+          <span class="chip">最小</span><span class="chip">軽量</span>
+          <span class="chip sel">標準</span><span class="chip">高画質</span>
+        </div>
+        <div class="slider-row">
+          <div class="slider-head">
+            <span class="slider-name">解像度<span class="slider-sub">写真の細かさ</span></span>
+            <span class="slider-val">150dpi</span>
+          </div>
+          <div class="track"><span class="fill" style="width:24%"></span><span class="knob" style="left:24%"></span></div>
+        </div>
+        <div class="slider-row">
+          <div class="slider-head">
+            <span class="slider-name">JPEG品質<span class="slider-sub">写真の圧縮</span></span>
+            <span class="slider-val">75%</span>
+          </div>
+          <div class="track"><span class="fill" style="width:43%"></span><span class="knob" style="left:43%"></span></div>
+        </div>
+        <div class="note-keep">✓ 文字は常にくっきり（スライダーは写真だけに効きます）</div>
+      </div>
+
+      <hr class="divider">
+
+      <div class="row row-flex">
+        <span class="lbl">不要な情報を削除 <button class="help">?</button></span>
+        <span class="toggle on"></span>
+      </div>
+      <div class="row row-flex">
+        <span class="lbl">発行版として書き出す <button class="help">?</button></span>
+        <span class="toggle"></span>
+      </div>
+
+      <hr class="divider">
+
+      <button class="export-btn">⬇ PDFを書き出す</button>
+      <div class="pagecount">8ページが出力対象</div>
+
+      <div class="result-card">
+        <div class="cap">書き出し結果</div>
+        <div class="result-size">元 3.2 MB → 出力 1.1 MB</div>
+        <div class="result-reduce">約66% 小さくなりました</div>
+        <div class="fname">
+          <input value="おたより7月号_編集済み"><span class="ext">.pdf</span>
+        </div>
+        <button class="dl-btn">⬇ ダウンロード</button>
+      </div>
+    </aside>
+
+    <section class="deck">
+      <div class="deck-bar">
+        サンプルページ <span class="sel">1ページ目 ▾</span>
+        表示倍率 <span class="zoom-track"><span class="knob"></span></span>
+        <span class="zoomval">100%</span>
+        <button class="fit-btn">全体を表示</button>
+        <button class="help deck-help">?</button>
+      </div>
+      <div class="panes">
+        <figure class="pane">
+          <figcaption class="pane-cap"><b>原本</b></figcaption>
+          <div class="pane-well">
+            <div class="paper">
+              <div class="p-head">おたより 7月号</div>
+              <div class="p-photo"></div>
+              <div class="p-lines"></div>
+              <div class="p-lines short"></div>
+              <div class="p-foot"><i></i><i></i><i></i></div>
+            </div>
+          </div>
+        </figure>
+        <figure class="pane">
+          <figcaption class="pane-cap"><b>変換後</b><span class="cfg">150dpi・JPEG75%</span></figcaption>
+          <div class="pane-well">
+            <div class="paper">
+              <div class="p-head">おたより 7月号</div>
+              <div class="p-photo rough"></div>
+              <div class="p-lines"></div>
+              <div class="p-lines short"></div>
+              <div class="p-foot"><i></i><i></i><i></i></div>
+            </div>
+          </div>
+        </figure>
+      </div>
+      <div class="deck-foot">
+        <div class="meter-line">
+          <span class="from">元ファイル 3.2 MB</span>
+          <span class="arrow">→</span>
+          <span class="to">約 1.1 MB</span>
+          <span class="pct">元の約34%</span>
+        </div>
+        <div class="meter-track"><div class="meter-fill"></div></div>
+        <div class="meter-note">※これは「画像化したとき」の目安です。実際の書き出しでは文字がくっきり残り、容量はこれと同じかそれ以下になります</div>
+      </div>
+    </section>
+  </section>
+
+  <!-- ========== タブ2: ページ編集 ========== -->
+  <section class="view-pages" id="view-pages" hidden>
+    <p class="pages-hint">ドラッグまたは ▲▼ で並び替え、⟳ で回転、🗑 で削除できます。スマートフォンでは ≡ を長押ししてドラッグします。</p>
+    <div class="pgrid"></div>
+  </section>
+
+</main>
+
+<div class="mock-badge">モック 案C｜全面ダーク（非機能・見た目確認用）</div>
+
+<script>
+  document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => {
+    document.querySelectorAll('.tab').forEach(x => x.classList.toggle('active', x === t));
+    document.getElementById('view-export').hidden = t.dataset.view !== 'export';
+    document.getElementById('view-pages').hidden = t.dataset.view !== 'pages';
+  }));
+  const g = document.querySelector('.pgrid');
+  for (let i = 1; i <= 8; i++) {
+    const d = document.createElement('div');
+    d.className = 'pcard';
+    d.innerHTML = '<div class="mini"><div class="b1"></div><div class="b2"></div><div class="b3"></div></div>'
+      + '<div class="pcard-foot"><span class="num">' + i + '</span>'
+      + '<span class="ops"><span>▲</span><span>▼</span><span>⟳</span><span>🗑</span></span></div>';
+    g.appendChild(d);
+  }
+</script>
+</body>
+</html>
