@@ -146,6 +146,8 @@ const lockToggle     = document.getElementById('lockToggle');
 const lockWarn       = document.getElementById('lockWarn');      // 安全警告④: 発行版
 // プレビュー（原本↔変換後）
 const previewTune    = document.getElementById('previewTune');
+const pvOrigProg     = document.getElementById('pvOrigProg');
+const pvConvProg     = document.getElementById('pvConvProg');
 const sampleSel      = document.getElementById('sampleSel');
 const pvOrig         = document.getElementById('pvOrig');
 const pvConv         = document.getElementById('pvConv');
@@ -468,6 +470,7 @@ function findNearestCard(x, y) {
    常時表示するのは安全警告4件のみ、サンプルページのライブプレビュー
    ============================================================ */
 const DPI_MIN = 72, DPI_MAX = 400, Q_MIN = 60, Q_MAX = 95; // スライダー範囲（要件v8）
+const PREVIEW_RENDER_DPI = 300; // プレビュー表示用の描画解像度（原本・実物変換後とも。書き出し上限DPI_MAXとは別物・要件v10）
 const LOW_DPI_WARN = 90;      // これ以下で低解像度の安全警告①（最小相当）
 const RASTER_LIGHT_DPI = 150; // 画像化＋これ未満で「文字が読みにくい」追加警告③
 
@@ -534,7 +537,7 @@ function applyPreset(i) {
   settings.dpi = QUALITY_PRESETS[i].dpi;
   settings.jpegQuality = QUALITY_PRESETS[i].jpegQuality;
   syncQualityUI();
-  schedulePreview();
+  schedulePreview('tune');
 }
 presetChips.addEventListener('click', (e) => {
   const chip = e.target.closest('.chip');
@@ -543,18 +546,18 @@ presetChips.addEventListener('click', (e) => {
 dpiSlider.addEventListener('input', () => {
   settings.dpi = +dpiSlider.value;   // 実効値を書き出しに使う（要件v8・Q4）
   syncQualityUI();
-  schedulePreview();
+  schedulePreview('tune');
 });
 qSlider.addEventListener('input', () => {
   settings.jpegQuality = (+qSlider.value) / 100;
   syncQualityUI();
-  schedulePreview();
+  schedulePreview('tune');
 });
 stripToggle.addEventListener('change', () => { settings.stripInfo = stripToggle.checked; });
 rasterToggle.addEventListener('change', () => {
   settings.rasterize = rasterToggle.checked;
   renderWarnings();
-  schedulePreview(); // 画像化ON/OFFで容量目安の意味（正直さ注記）が変わるため更新
+  schedulePreview('tune'); // 画像化ON/OFFで容量目安の意味（正直さ注記）が変わるため更新
 });
 keepLinksToggle.addEventListener('change', () => {
   settings.keepLinks = keepLinksToggle.checked; // 画像化時にリンクを再埋め込みするか
@@ -595,7 +598,7 @@ function selectTab(which) {
     // 非表示中はペイン幅が0でズーム/フィット計算が狂うため、表示に戻ったタイミングで再適用。
     // ページ編集タブでの並び替え等は renderGrid→refreshPreview 済みなので描画だけ最新化する
     applyPvZoom();
-    schedulePreview();
+    schedulePreview('load');
   }
 }
 tabExport.addEventListener('click', () => selectTab('export'));
@@ -632,6 +635,22 @@ async function rasterizeSample(pdfjsDoc, pageIndex, extraRotation, dpi, jpegQual
   return { blob, pageWidthPt: base.width };   // pageWidthPt=ズーム基準（100%＝この幅px）
 }
 
+// プレビュー進捗オーバーレイ（要件v10）。ratio=null で不確定アニメ、0〜1で実進捗
+let pvConvLabel = '読み込み中…';   // 変換後パネルのラベル（初回=読み込み中／スライダー変更=変換中）
+function pvProgressShow(el, label, ratio) {
+  el.querySelector('.pv-progress-label').textContent = label;
+  const fill = el.querySelector('.pv-progress-fill');
+  if (ratio == null) {
+    el.classList.add('indeterminate');
+    fill.style.width = '';
+  } else {
+    el.classList.remove('indeterminate');
+    fill.style.width = Math.round(Math.min(1, ratio) * 100) + '%';
+  }
+  el.hidden = false;
+}
+function pvProgressHide(el) { el.hidden = true; }
+
 // ページ構成が変わるたび（読込・削除・並び替え・回転）に renderGrid から呼ぶ
 function refreshPreview() {
   const has = pages.length > 0;
@@ -642,12 +661,12 @@ function refreshPreview() {
     '<option value="' + i + '">' + (i + 1) + 'ページ目</option>').join('');
   sampleSel.value = String(pvSampleIdx);
   renderOriginal();   // ページ内容が変わり得るので原本も描き直す
-  schedulePreview();
+  schedulePreview('load');
 }
 sampleSel.addEventListener('change', () => {
   pvSampleIdx = +sampleSel.value;
   renderOriginal();
-  schedulePreview();
+  schedulePreview('load');
 });
 
 async function renderOriginal() {
@@ -656,8 +675,9 @@ async function renderOriginal() {
   if (!p) return;
   const src = sources[p.srcIdx];
   pvOrigWrap.classList.add('loading');
+  pvProgressShow(pvOrigProg, '読み込み中…', null);
   try {
-    const res = await rasterizeSample(src.pdfjsDoc, p.pageIndex, p.rotation, DPI_MAX, 1, true);
+    const res = await rasterizeSample(src.pdfjsDoc, p.pageIndex, p.rotation, PREVIEW_RENDER_DPI, 1, true);
     if (pvOrigUrl) URL.revokeObjectURL(pvOrigUrl);
     pvOrigUrl = URL.createObjectURL(res.blob);
     pvOrig.src = pvOrigUrl;
@@ -666,11 +686,15 @@ async function renderOriginal() {
     console.warn('原本プレビュー描画スキップ:', e);
   } finally {
     pvOrigWrap.classList.remove('loading');
+    pvProgressHide(pvOrigProg);
   }
 }
 
-function schedulePreview() {
+function schedulePreview(cause) {
   if (!pages.length || previewTune.hidden) return;
+  // 進捗ラベル: ページ内容の読み直し='load'（読み込み中…）／設定変更='tune'（変換中…）。省略時は前回のまま
+  if (cause === 'tune') pvConvLabel = '変換中…';
+  else if (cause === 'load') pvConvLabel = '読み込み中…';
   if (pvPendingTimer) clearTimeout(pvPendingTimer);
   pvPendingTimer = setTimeout(runConvertedPreview, 250); // デバウンス（ドラッグ中の連続描画を防ぐ）
 }
@@ -685,6 +709,7 @@ async function runConvertedPreview() {
   const dpi = settings.dpi, q = settings.jpegQuality;
   pvRendering = true;
   pvConvWrap.classList.add('loading');
+  pvProgressShow(pvConvProg, pvConvLabel, null);
   try {
     const res = await rasterizeSample(src.pdfjsDoc, p.pageIndex, p.rotation, dpi, q, false);
     if (pvConvUrl) URL.revokeObjectURL(pvConvUrl);
@@ -700,6 +725,7 @@ async function runConvertedPreview() {
   } finally {
     pvRendering = false;
     pvConvWrap.classList.remove('loading');
+    pvProgressHide(pvConvProg);
   }
 }
 

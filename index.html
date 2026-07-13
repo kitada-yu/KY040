@@ -163,10 +163,18 @@
         <figure class="pv-pane">
           <figcaption class="pv-cap-title">原本</figcaption>
           <div class="pv-imgwrap" id="pvOrigWrap"><img id="pvOrig" alt="サンプルページの原本"></div>
+          <div class="pv-progress" id="pvOrigProg" hidden>
+            <span class="pv-progress-label">読み込み中…</span>
+            <span class="pv-progress-track"><span class="pv-progress-fill"></span></span>
+          </div>
         </figure>
         <figure class="pv-pane">
           <figcaption class="pv-cap-title">変換後 <span class="pv-cap-cfg" id="pvCfg"></span></figcaption>
           <div class="pv-imgwrap" id="pvConvWrap"><img id="pvConv" alt="サンプルページの変換後"></div>
+          <div class="pv-progress" id="pvConvProg" hidden>
+            <span class="pv-progress-label">変換中…</span>
+            <span class="pv-progress-track"><span class="pv-progress-fill"></span></span>
+          </div>
         </figure>
       </div>
       <div class="deck-foot">
