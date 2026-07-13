@@ -12,17 +12,10 @@ const QUALITY_PRESETS = [
 const LIMITS = { warnPages: 20, warnBytes: 50e6, dangerPages: 100, dangerBytes: 200e6 }; // 要件§9
 const MAX_CANVAS_AREA = 16000000; // iOS SafariのCanvas面積上限対策（画像再圧縮/ページ画像化で共用）
 
-// 常時表示するインライン文言（要件v8: 用途＋安全警告4件のみ常時表示。解説本文は下のHELPへ移動）
+// 常時表示するインライン文言（要件v9: 安全警告4件のみ常時表示。解説本文は下のHELPへ移動。
+// 旧「向いている用途」の1行表示はv9で廃止＝プレビューで見て判断する設計に一本化）
 const TIPS = {
-  // プリセットごとの「向いている用途」（chip選択時に1行表示。要件§7.5の文言を維持）
-  qualityUse: [
-    '通常は使いません。容量制限に収まらないときの最終手段',
-    'LINE・メール共有、画面で読むお便り',
-    '配布・保管の標準',
-    'プリンタで印刷して配るお便り',
-  ],
-  qualityCustomUse: 'カスタム設定（プリセットから微調整中）',
-  // 安全警告①〜④（要件v8で常時表示を維持。該当設定ON／低解像度のときだけ出る）
+  // 安全警告①〜④（該当設定ON／低解像度のときだけ出る）
   qualityLowWarning: '解像度が低め（最小相当）です。画面でも写真の粗さが見えることがあります。容量制限にどうしても収まらないときだけお使いください',
   rasterWarn: '文字の検索・コピーができなくなります（ページ全体を1枚の写真に変換するため）',
   rasterWarnLight: '解像度が低いと、画像化したページの文字がかなり読みにくくなります',
@@ -142,7 +135,6 @@ const qVal           = document.getElementById('qVal');
 const dpiSub         = document.getElementById('dpiSub');         // 解像度スライダーの副ラベル（モード連動）
 const qSub           = document.getElementById('qSub');           // JPEG品質スライダーの副ラベル（モード連動）
 const qualityTextNote = document.getElementById('qualityTextNote'); // 「文字は常にくっきり」（画像化OFF時のみ）
-const qualityUse     = document.getElementById('qualityUse');
 const qualityWarn    = document.getElementById('qualityWarn');   // 安全警告①: 低解像度
 // トグル
 const stripToggle    = document.getElementById('stripToggle');
@@ -170,6 +162,12 @@ const helpPop        = document.getElementById('helpPop');
 const helpPopTitle   = document.getElementById('helpPopTitle');
 const helpPopBody    = document.getElementById('helpPopBody');
 const helpPopClose   = document.getElementById('helpPopClose');
+// タブ（書き出し/ページ編集。v9のアプリシェル）
+const tabExport      = document.getElementById('tabExport');
+const tabPages       = document.getElementById('tabPages');
+const tabPagesCount  = document.getElementById('tabPagesCount');
+const viewExport     = document.getElementById('viewExport');
+const viewPages      = document.getElementById('viewPages');
 const exportBtn      = document.getElementById('exportBtn');
 const progressWrap   = document.getElementById('progressWrap');
 const progressBar    = document.getElementById('progressBar');
@@ -326,6 +324,8 @@ function renderGrid() {
 
   pageCountEl.textContent = hasPages ? (pages.length + 'ページが出力対象') : '';
   exportBtn.disabled = !hasPages;
+  tabPagesCount.textContent = String(pages.length);   // ページ編集タブのページ数バッジ
+  tabPagesCount.hidden = !hasPages;
   refreshPreview(); // ページ構成の変化をプレビューへ反映（表示/非表示・サンプル一覧・再描画）
 }
 
@@ -492,8 +492,6 @@ function syncQualityUI() {
     c.classList.toggle('selected', +c.dataset.preset === settings.quality));
   const custom = document.getElementById('chipCustom');
   if (custom) custom.classList.toggle('active', settings.quality === null);
-  qualityUse.textContent = settings.quality !== null
-    ? TIPS.qualityUse[settings.quality] : TIPS.qualityCustomUse;
   renderWarnings();
 }
 
@@ -583,6 +581,25 @@ document.addEventListener('click', (e) => {          // 全「？」を委譲で
 });
 helpPopClose.addEventListener('click', () => helpPop.close());
 helpPop.addEventListener('click', (e) => { if (e.target === helpPop) helpPop.close(); }); // バックドロップで閉じる
+
+/* ---- タブ切替（書き出し/ページ編集。v9） ---- */
+function selectTab(which) {
+  const isExport = which === 'export';
+  tabExport.classList.toggle('active', isExport);
+  tabPages.classList.toggle('active', !isExport);
+  tabExport.setAttribute('aria-selected', String(isExport));
+  tabPages.setAttribute('aria-selected', String(!isExport));
+  viewExport.hidden = !isExport;
+  viewPages.hidden = isExport;
+  if (isExport) {
+    // 非表示中はペイン幅が0でズーム/フィット計算が狂うため、表示に戻ったタイミングで再適用。
+    // ページ編集タブでの並び替え等は renderGrid→refreshPreview 済みなので描画だけ最新化する
+    applyPvZoom();
+    schedulePreview();
+  }
+}
+tabExport.addEventListener('click', () => selectTab('export'));
+tabPages.addEventListener('click', () => selectTab('pages'));
 
 /* ============================================================
    サンプルページ・ライブプレビュー（要件v8。プロトタイプ sample/dpi_quality_tuning.html を移植）
@@ -694,10 +711,17 @@ function updateEstimate(convBytes) {
   const estTotal = convBytes * nPages;
   const pct = originalBytes ? Math.round(estTotal / originalBytes * 100) : null;
   const cls = (pct != null && pct <= 100) ? 'good' : 'over';
-  const pctText = pct != null ? '（<span class="' + cls + '">元の約' + pct + '%</span>）' : '';
+  // v9: 大きな数字＋メーターで「元→後」を見せ場化（文言は要件§7.5の確定表現を維持）
   pvEstimate.innerHTML =
-    '元ファイル 約 ' + escapeHtml(fmtSize(originalBytes))
-    + '　→　圧縮後の見込み 約 <span class="' + cls + '">' + escapeHtml(fmtSize(estTotal)) + '</span>' + pctText
+    '<span class="pv-from">元ファイル 約 ' + escapeHtml(fmtSize(originalBytes)) + '</span>'
+    + '<span class="pv-arrow">→</span>'
+    + '<span class="pv-to-label">圧縮後の見込み</span>'
+    + '<span class="pv-to ' + cls + '">約 ' + escapeHtml(fmtSize(estTotal)) + '</span>'
+    + (pct != null ? '<span class="pv-pct ' + cls + '">元の約' + pct + '%</span>' : '')
+    + (pct != null
+        ? '<span class="pv-meter"><span class="pv-meter-fill' + (cls === 'over' ? ' over' : '')
+          + '" style="width:' + Math.min(100, pct) + '%"></span></span>'
+        : '')
     + '<span class="pv-est-detail">サンプル1ページ ' + escapeHtml(fmtSize(convBytes)) + ' × 全' + nPages + 'ページ で概算</span>';
   pvNote.textContent = settings.rasterize
     ? '※強力圧縮ONの見え方・容量です（実際の書き出しとほぼ一致します）'
@@ -717,7 +741,9 @@ function applyPvZoom() {
 pvZoomSlider.addEventListener('input', applyPvZoom);
 pvFitBtn.addEventListener('click', () => {           // 「全体を表示」＝ペイン幅に合わせる
   if (pvPageWidthPt <= 0) return;
-  const avail = pvOrigWrap.clientWidth - 18;         // paddingぶんを差し引く
+  const cs = getComputedStyle(pvOrigWrap);           // paddingぶんを実測して差し引く（レイアウト変更に追従）
+  const avail = pvOrigWrap.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+  if (avail <= 0) return;                            // 非表示中（クリック不能だが保険）
   const pct = Math.max(25, Math.min(400, Math.floor(avail / pvPageWidthPt * 100)));
   pvZoomSlider.value = pct;
   applyPvZoom();

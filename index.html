@@ -8,13 +8,12 @@
 </head>
 <body>
 
-<h1>PDF編集・圧縮ツール</h1>
-<p class="subtitle">
-  複数のPDFを結合し、ページの並び替え・回転・削除ができます。最後に画質を選んでファイルを軽くできます。<br>
-  スマートフォンでは <strong>≡ を長押ししてドラッグ</strong>、または <strong>▲▼ボタン</strong>で並び替えできます。
-</p>
-
-<div class="toolbar">
+<!-- ヘッダーバー（v9: アプリシェル化。ブランド・ファイル操作・状態・タブ切替を1段に集約） -->
+<header class="bar">
+  <div class="brand">
+    <span class="brand-mark" aria-hidden="true">P</span>
+    <h1>PDF編集・圧縮ツール</h1>
+  </div>
   <label class="file-label">
     <span class="ico" data-ico="upload" aria-hidden="true"></span>
     <span>PDFを追加</span>
@@ -25,116 +24,168 @@
     <span>最初からやり直す</span>
   </button>
   <span id="statusText" class="status-text">ファイルを選択してください（複数選択で結合できます）</span>
-</div>
+  <nav class="tabs" role="tablist" aria-label="画面切替">
+    <button type="button" class="tab active" id="tabExport" role="tab" aria-selected="true" aria-controls="viewExport">書き出し</button>
+    <button type="button" class="tab" id="tabPages" role="tab" aria-selected="false" aria-controls="viewPages">ページ編集<span class="tab-count" id="tabPagesCount" hidden></span></button>
+  </nav>
+</header>
 
+<!-- 上限超過バナー（要件§9。全タブ共通・ヘッダー直下） -->
 <div id="banner" class="banner" hidden></div>
 
-<!-- 書き出し設定エリア（要件§4・§7.5。設定を先頭に表示し、ページ一覧はこの下） -->
-<section class="panel settings" id="settingsPanel">
-  <div class="section-head">
-    <h2 class="section-title">書き出し設定</h2>
-    <button type="button" class="help-btn" data-help="export" aria-label="書き出しで常に起きることの説明">?</button>
-  </div>
+<main class="shell">
 
-  <!-- 圧縮方法をまず選ぶ: 強力圧縮＝ページを画像化（要件v8: 画質より前に配置。ON/OFFで画質スライダーの意味が変わるため） -->
-  <div class="setting-row">
-    <div class="setting-label">
-      <span class="label-main"><label class="label-toggle" for="rasterToggle">強力圧縮：ページを画像化</label><button type="button" class="help-btn" data-help="raster" aria-label="強力圧縮についての説明">?</button></span>
-      <span class="toggle"><input type="checkbox" id="rasterToggle"><span class="track"></span></span>
-    </div>
-    <div class="raster-note" id="rasterWarn" hidden></div>
-    <!-- 画像化ONのときだけ現れる従属サブ項目（既定ON） -->
-    <div class="raster-suboption" id="linkSubRow" hidden>
-      <div class="setting-label">
-        <span class="label-main"><label class="label-toggle" for="keepLinksToggle">URL・メールのリンクを残す</label><button type="button" class="help-btn" data-help="keepLinks" aria-label="リンク保持についての説明">?</button></span>
-        <span class="toggle"><input type="checkbox" id="keepLinksToggle" checked><span class="track"></span></span>
+<!-- ========== タブ1: 書き出し（既定） ========== -->
+<section class="view-export" id="viewExport" role="tabpanel" aria-labelledby="tabExport">
+
+  <!-- 左カラム: 書き出し設定＋書き出し結果 -->
+  <aside class="side">
+    <section class="settings" id="settingsPanel">
+      <div class="section-head">
+        <h2 class="section-title">書き出し設定</h2>
+        <button type="button" class="help-btn" data-help="export" aria-label="書き出しで常に起きることの説明">?</button>
+      </div>
+
+      <!-- 圧縮方法をまず選ぶ: 強力圧縮＝ページを画像化（要件v8: 画質より前に配置。ON/OFFで画質スライダーの意味が変わるため） -->
+      <div class="setting-row">
+        <div class="setting-label">
+          <span class="label-main"><label class="label-toggle" for="rasterToggle">強力圧縮：ページを画像化</label><button type="button" class="help-btn" data-help="raster" aria-label="強力圧縮についての説明">?</button></span>
+          <span class="toggle"><input type="checkbox" id="rasterToggle"><span class="track"></span></span>
+        </div>
+        <div class="raster-note" id="rasterWarn" hidden></div>
+        <!-- 画像化ONのときだけ現れる従属サブ項目（既定ON） -->
+        <div class="raster-suboption" id="linkSubRow" hidden>
+          <div class="setting-label">
+            <span class="label-main"><label class="label-toggle" for="keepLinksToggle">URL・メールのリンクを残す</label><button type="button" class="help-btn" data-help="keepLinks" aria-label="リンク保持についての説明">?</button></span>
+            <span class="toggle"><input type="checkbox" id="keepLinksToggle" checked><span class="track"></span></span>
+          </div>
+        </div>
+      </div>
+
+      <hr class="divider">
+
+      <!-- 画像の画質: プリセットchip + 解像度/JPEG品質スライダー（要件v8） -->
+      <div class="setting-row">
+        <div class="setting-label">
+          <span class="label-main"><span>画像の画質</span><button type="button" class="help-btn" data-help="quality" aria-label="画質についての説明">?</button></span>
+        </div>
+        <div class="preset-chips" id="presetChips" role="group" aria-label="画質プリセット"></div>
+        <div class="slider-row">
+          <div class="slider-head">
+            <span class="slider-name">解像度<span class="slider-sub" id="dpiSub"></span></span>
+            <span class="slider-val" id="dpiVal"></span>
+          </div>
+          <input type="range" class="slider" id="dpiSlider" min="72" max="400" step="1" value="150" aria-label="解像度（dpi）">
+        </div>
+        <div class="slider-row">
+          <div class="slider-head">
+            <span class="slider-name">JPEG品質<span class="slider-sub" id="qSub"></span></span>
+            <span class="slider-val" id="qVal"></span>
+          </div>
+          <input type="range" class="slider" id="qSlider" min="60" max="95" step="1" value="75" aria-label="JPEG品質（%）">
+        </div>
+        <p class="quality-textnote" id="qualityTextNote" hidden></p>
+        <div class="raster-note" id="qualityWarn" hidden></div>
+      </div>
+
+      <hr class="divider">
+
+      <!-- 不要な情報を削除 -->
+      <div class="setting-row">
+        <div class="setting-label">
+          <span class="label-main"><label class="label-toggle" for="stripToggle">不要な情報を削除</label><button type="button" class="help-btn" data-help="strip" aria-label="不要な情報の削除についての説明">?</button></span>
+          <span class="toggle"><input type="checkbox" id="stripToggle" checked><span class="track"></span></span>
+        </div>
+      </div>
+
+      <!-- 発行版=編集ロック（要件§7.6・Phase 4.5。ON時は安全警告を常時表示） -->
+      <div class="setting-row">
+        <div class="setting-label">
+          <span class="label-main"><label class="label-toggle" for="lockToggle">発行版として書き出す（編集をロック）</label><button type="button" class="help-btn" data-help="lock" aria-label="発行版についての説明">?</button></span>
+          <span class="toggle"><input type="checkbox" id="lockToggle"><span class="track"></span></span>
+        </div>
+        <div class="raster-note" id="lockWarn" hidden></div>
+      </div>
+
+      <hr class="divider">
+
+      <div class="export-actions">
+        <button type="button" id="exportBtn" class="primary-btn btn-accent export-btn" disabled>
+          <span class="ico" data-ico="download" aria-hidden="true"></span>
+          <span>PDFを書き出す</span>
+        </button>
+        <span id="pageCount" class="status-text page-count"></span>
+        <div class="progress-wrap" id="progressWrap" hidden>
+          <div class="progress-track"><div class="progress-bar" id="progressBar"></div></div>
+          <div class="progress-text" id="progressText"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 書き出し結果エリア（要件§4・§7.4。書き出しボタンの直下に表示） -->
+    <section class="results" id="results" hidden>
+      <h2 class="section-title results-title">書き出し結果</h2>
+      <div class="result-size" id="resultSize"></div>
+      <div class="result-reduce-line" id="resultReduce"></div>
+      <div class="raster-note" id="rasterNote" hidden></div>
+      <div class="lock-note" id="lockNote" hidden></div>
+      <div class="filename-row">
+        <span class="fn-label">ファイル名</span>
+        <input type="text" id="filenameInput" spellcheck="false" aria-label="出力ファイル名">
+        <span class="fn-ext">.pdf</span>
+      </div>
+      <div class="results-actions">
+        <button type="button" id="downloadFinalBtn" class="primary-btn btn-accent">
+          <span class="ico" data-ico="download" aria-hidden="true"></span>
+          <span>ダウンロード</span>
+        </button>
+        <button type="button" id="previewToggle" class="preview-toggle" aria-expanded="false">
+          <span class="pv-caret">▸</span><span class="pv-label">圧縮後のプレビューを見る</span>
+        </button>
+      </div>
+      <div class="preview-grid" id="previewGrid" hidden></div>
+    </section>
+  </aside>
+
+  <!-- 右カラム: プレビュー作業台（原本↔変換後の見比べ＋容量目安。PDF読込後に表示。要件v8） -->
+  <section class="deck">
+    <div class="preview-tune" id="previewTune" hidden>
+      <div class="deck-bar">
+        <label class="pv-sample-label" for="sampleSel">サンプルページ</label>
+        <select id="sampleSel" aria-label="プレビューするサンプルページ"></select>
+        <span class="pv-zoom-label">表示倍率</span>
+        <input type="range" class="slider pv-zoom" id="pvZoom" min="25" max="400" step="5" value="100" aria-label="プレビューの表示倍率">
+        <span class="pv-zoom-val" id="pvZoomVal">100%</span>
+        <button type="button" class="pv-fit-btn" id="pvFitBtn">全体を表示</button>
+        <button type="button" class="help-btn deck-help" data-help="preview" aria-label="プレビューの見かたの説明">?</button>
+      </div>
+      <div class="pv-split">
+        <figure class="pv-pane">
+          <figcaption class="pv-cap-title">原本</figcaption>
+          <div class="pv-imgwrap" id="pvOrigWrap"><img id="pvOrig" alt="サンプルページの原本"></div>
+        </figure>
+        <figure class="pv-pane">
+          <figcaption class="pv-cap-title">変換後 <span class="pv-cap-cfg" id="pvCfg"></span></figcaption>
+          <div class="pv-imgwrap" id="pvConvWrap"><img id="pvConv" alt="サンプルページの変換後"></div>
+        </figure>
+      </div>
+      <div class="deck-foot">
+        <div class="pv-estimate" id="pvEstimate"></div>
+        <p class="pv-note" id="pvNote"></p>
       </div>
     </div>
-  </div>
-
-  <!-- 画像の画質: プリセットchip + 解像度/JPEG品質スライダー（要件v8。旧・比較表を置換。強力圧縮の選択を受けて副ラベルが変わる） -->
-  <div class="setting-row">
-    <div class="setting-label">
-      <span class="label-main"><span>画像の画質</span><button type="button" class="help-btn" data-help="quality" aria-label="画質についての説明">?</button></span>
-    </div>
-    <div class="preset-chips" id="presetChips" role="group" aria-label="画質プリセット"></div>
-    <div class="slider-row">
-      <div class="slider-head">
-        <span class="slider-name">解像度<span class="slider-sub" id="dpiSub"></span></span>
-        <span class="slider-val" id="dpiVal"></span>
-      </div>
-      <input type="range" class="slider" id="dpiSlider" min="72" max="400" step="1" value="150" aria-label="解像度（dpi）">
-    </div>
-    <div class="slider-row">
-      <div class="slider-head">
-        <span class="slider-name">JPEG品質<span class="slider-sub" id="qSub"></span></span>
-        <span class="slider-val" id="qVal"></span>
-      </div>
-      <input type="range" class="slider" id="qSlider" min="60" max="95" step="1" value="75" aria-label="JPEG品質（%）">
-    </div>
-    <p class="quality-textnote" id="qualityTextNote" hidden></p>
-    <p class="quality-use" id="qualityUse"></p>
-    <div class="raster-note" id="qualityWarn" hidden></div>
-  </div>
-
-  <!-- プレビュー: 原本↔変換後の左右比較（PDF読込後に表示。要件v8） -->
-  <div class="setting-row preview-tune" id="previewTune" hidden>
-    <div class="setting-label">
-      <span class="label-main"><span>プレビュー（見え方と容量の目安）</span><button type="button" class="help-btn" data-help="preview" aria-label="プレビューの見かたの説明">?</button></span>
-    </div>
-    <div class="pv-sample-row">
-      <label class="pv-sample-label" for="sampleSel">サンプルページ</label>
-      <select id="sampleSel" aria-label="プレビューするサンプルページ"></select>
-    </div>
-    <div class="pv-zoombar">
-      <span class="pv-zoom-label">表示倍率</span>
-      <input type="range" class="slider pv-zoom" id="pvZoom" min="25" max="400" step="5" value="100" aria-label="プレビューの表示倍率">
-      <span class="pv-zoom-val" id="pvZoomVal">100%</span>
-      <button type="button" class="pv-fit-btn" id="pvFitBtn">全体を表示</button>
-    </div>
-    <div class="pv-split">
-      <figure class="pv-pane">
-        <figcaption class="pv-cap-title">原本</figcaption>
-        <div class="pv-imgwrap" id="pvOrigWrap"><img id="pvOrig" alt="サンプルページの原本"></div>
-      </figure>
-      <figure class="pv-pane">
-        <figcaption class="pv-cap-title">変換後 <span class="pv-cap-cfg" id="pvCfg"></span></figcaption>
-        <div class="pv-imgwrap" id="pvConvWrap"><img id="pvConv" alt="サンプルページの変換後"></div>
-      </figure>
-    </div>
-    <div class="pv-estimate" id="pvEstimate"></div>
-    <p class="pv-note" id="pvNote"></p>
-  </div>
-
-  <!-- 不要な情報を削除 -->
-  <div class="setting-row">
-    <div class="setting-label">
-      <span class="label-main"><label class="label-toggle" for="stripToggle">不要な情報を削除</label><button type="button" class="help-btn" data-help="strip" aria-label="不要な情報の削除についての説明">?</button></span>
-      <span class="toggle"><input type="checkbox" id="stripToggle" checked><span class="track"></span></span>
-    </div>
-  </div>
-
-  <!-- 発行版=編集ロック（要件§7.6・Phase 4.5。ON時は安全警告を常時表示） -->
-  <div class="setting-row">
-    <div class="setting-label">
-      <span class="label-main"><label class="label-toggle" for="lockToggle">発行版として書き出す（編集をロック）</label><button type="button" class="help-btn" data-help="lock" aria-label="発行版についての説明">?</button></span>
-      <span class="toggle"><input type="checkbox" id="lockToggle"><span class="track"></span></span>
-    </div>
-    <div class="raster-note" id="lockWarn" hidden></div>
-  </div>
-
-  <div class="export-actions">
-    <button type="button" id="exportBtn" class="primary-btn btn-accent" disabled>
-      <span class="ico" data-ico="download" aria-hidden="true"></span>
-      <span>PDFを書き出す</span>
-    </button>
-    <span id="pageCount" class="status-text"></span>
-    <div class="progress-wrap" id="progressWrap" hidden>
-      <div class="progress-track"><div class="progress-bar" id="progressBar"></div></div>
-      <div class="progress-text" id="progressText"></div>
-    </div>
-  </div>
+    <div class="deck-empty">PDFを追加すると、ここで「原本」と「変換後」を見比べながら画質と容量を調整できます</div>
+  </section>
 </section>
+
+<!-- ========== タブ2: ページ編集（並び替え・回転・削除） ========== -->
+<section class="view-pages" id="viewPages" role="tabpanel" aria-labelledby="tabPages" hidden>
+  <p class="pages-hint">▲▼ボタンかドラッグ（≡）で並び替え、回転ボタンで90度回転、ゴミ箱ボタンで削除できます。スマートフォンでは <strong>≡ を長押ししてドラッグ</strong>します。</p>
+  <div id="emptyHint" class="empty-hint">まだPDFが追加されていません</div>
+  <div id="grid" hidden></div>
+</section>
+
+</main>
 
 <!-- ？ヘルプ用の共有ポップアップ（要件v8: 解説は押したときだけ表示）。中身はHELP定数から差し込む -->
 <dialog class="help-pop" id="helpPop" aria-labelledby="helpPopTitle">
@@ -144,34 +195,6 @@
   </div>
   <div class="help-pop-body" id="helpPopBody"></div>
 </dialog>
-
-<!-- ページ一覧（サムネイルグリッド）。要件§4の並び順を更新し、設定パネルの下に配置 -->
-<div id="emptyHint" class="empty-hint">まだPDFが追加されていません</div>
-<div id="grid" hidden></div>
-
-<!-- 書き出し結果エリア（要件§4・§7.4） -->
-<section class="panel results" id="results" hidden>
-  <h2 class="section-title">書き出し結果</h2>
-  <div class="result-size" id="resultSize"></div>
-  <div class="result-reduce-line" id="resultReduce"></div>
-  <div class="raster-note" id="rasterNote" hidden></div>
-  <div class="lock-note" id="lockNote" hidden></div>
-  <div class="filename-row">
-    <span class="fn-label">ファイル名</span>
-    <input type="text" id="filenameInput" spellcheck="false" aria-label="出力ファイル名">
-    <span class="fn-ext">.pdf</span>
-  </div>
-  <div class="results-actions">
-    <button type="button" id="downloadFinalBtn" class="primary-btn btn-accent">
-      <span class="ico" data-ico="download" aria-hidden="true"></span>
-      <span>ダウンロード</span>
-    </button>
-    <button type="button" id="previewToggle" class="preview-toggle" aria-expanded="false">
-      <span class="pv-caret">▸</span><span class="pv-label">圧縮後のプレビューを見る</span>
-    </button>
-  </div>
-  <div class="preview-grid" id="previewGrid" hidden></div>
-</section>
 
 <!-- ライブラリ: バージョン固定・自前配信（要件§10）。CDN参照はしない -->
 <script src="lib/pdf-lib.min.js"></script>
