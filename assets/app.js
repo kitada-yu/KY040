@@ -62,11 +62,11 @@ const HELP = {
     title: 'プレビューの見かた',
     html: '<p>選んだサンプルページの<strong>原本</strong>（左）と<strong>変換後</strong>（右）を見比べられます。'
         + 'スライダーを動かすと変換後がすぐ更新されます。</p>'
-        + '<p>「全○ページで約△MB（元の約□%）」は、<strong>この1ページを画像化したときの大きさから全体を概算</strong>した目安です。'
-        + '狙いの容量に近づける目印にしてください。</p>'
-        + '<p>※強力圧縮OFFのときは、実際の書き出しでは文字がベクター（線）のまま残るので、'
-        + '<strong>文字はプレビューよりくっきりし、容量はこの目安と同じかそれ以下</strong>になります'
-        + '（写真主体のお便りでは目安どおりに近くなります）。</p>',
+        + '<p>強力圧縮OFFのときの変換後は、<strong>実際の書き出しと同じ処理</strong>'
+        + '（写真だけを圧縮し、文字はそのまま）で作った実物の見え方です。'
+        + '強力圧縮ONのときはページ全体を画像化した見え方です（こちらも実物とほぼ一致）。</p>'
+        + '<p>「元ファイル 約○ → 圧縮後の見込み 約□」は、<strong>この1ページの変換結果から全体を概算</strong>した目安です。'
+        + '実際の容量はこれと同じかやや小さくなります。狙いの容量に近づける目印にしてください。</p>',
   },
   export: {
     title: '書き出しで常に起きること',
@@ -699,25 +699,72 @@ function schedulePreview(cause) {
   pvPendingTimer = setTimeout(runConvertedPreview, 250); // デバウンス（ドラッグ中の連続描画を防ぐ）
 }
 
+// ソースPDFの pdf-lib ドキュメントを遅延ロードして使い回す（実物プレビュー用・要件v10）。
+// copyPages はコピー元を変更しないためキャッシュ共有は安全。「すべてクリア」で sources ごと破棄される
+function getPdflibDoc(srcIdx) {
+  const src = sources[srcIdx];
+  if (!src.pdflibPromise) {
+    src.pdflibPromise = PDFLib.PDFDocument.load(src.bytes)
+      .catch(e => { src.pdflibPromise = null; throw e; }); // 失敗を固定化せず次回に再試行
+  }
+  return src.pdflibPromise;
+}
+
+// 強力圧縮OFF時の実物プレビュー（要件v10）: 実際の書き出し(exportPdf)と同一処理で
+// サンプル1ページだけのPDFを作り、表示用300dpiの無圧縮PNGに描画する。
+// 戻り値: { blob: 表示用PNG, pageWidthPt: ズーム基準の紙幅pt, pdfBytes: 1ページPDFのバイト数（容量目安用） }
+async function renderRealSample(p, dpi, jpegQuality) {
+  const srcDoc = await getPdflibDoc(p.srcIdx);
+  const oneDoc = await PDFLib.PDFDocument.create();
+  const [page] = await oneDoc.copyPages(srcDoc, [p.pageIndex]);   // 1ページだけ抽出
+  if (p.rotation) {                                               // 回転は exportPdf と同じ式で焼き込む
+    const current = page.getRotation().angle || 0;
+    page.setRotation(PDFLib.degrees((current + p.rotation) % 360));
+  }
+  oneDoc.addPage(page);
+  await recompressImages(oneDoc, { dpi, jpegQuality }, (done, total) => {
+    pvProgressShow(pvConvProg, pvConvLabel, 0.2 + 0.6 * (done / total)); // 画像n/m枚の実進捗（20〜80%）
+  });
+  const bytes = await oneDoc.save({ useObjectStreams: true });    // 書き出しと同じ構造圧縮
+  pvProgressShow(pvConvProg, pvConvLabel, 0.85);                  // PDF生成完了→描画へ
+  const tmpDoc = await pdfjsLib.getDocument({ data: bytes.slice() }).promise; // §12: pdf.jsへは必ず複製を渡す
+  try {
+    // 回転はPDFに焼き込み済みなので extraRotation=0。300dpi・PNG＝文字のくっきりさが正しく見える
+    const res = await rasterizeSample(tmpDoc, 0, 0, PREVIEW_RENDER_DPI, 1, true);
+    return { blob: res.blob, pageWidthPt: res.pageWidthPt, pdfBytes: bytes.length };
+  } finally {
+    tmpDoc.destroy();   // プレビュー用の一時ドキュメントは即破棄（メモリ・要件§12）
+  }
+}
+
 async function runConvertedPreview() {
   pvPendingTimer = null;
   if (!pages.length || previewTune.hidden) return;
   if (pvRendering) { pvPendingTimer = setTimeout(runConvertedPreview, 120); return; } // 描画中は後で最新値で
   const p = pages[pvSampleIdx];
   if (!p) return;
-  const src = sources[p.srcIdx];
   const dpi = settings.dpi, q = settings.jpegQuality;
   pvRendering = true;
   pvConvWrap.classList.add('loading');
   pvProgressShow(pvConvProg, pvConvLabel, null);
   try {
-    const res = await rasterizeSample(src.pdfjsDoc, p.pageIndex, p.rotation, dpi, q, false);
+    let blob, widthPt, estBytes;
+    if (settings.rasterize) {
+      // 強力圧縮ON: ページ丸ごと写真化（従来どおり＝実物とほぼ一致）
+      const src = sources[p.srcIdx];
+      const res = await rasterizeSample(src.pdfjsDoc, p.pageIndex, p.rotation, dpi, q, false);
+      blob = res.blob; widthPt = res.pageWidthPt; estBytes = res.blob.size;
+    } else {
+      // 強力圧縮OFF: 実際の書き出しと同一処理の1ページPDFを描画（実物プレビュー・要件v10）
+      const res = await renderRealSample(p, dpi, q);
+      blob = res.blob; widthPt = res.pageWidthPt; estBytes = res.pdfBytes;
+    }
     if (pvConvUrl) URL.revokeObjectURL(pvConvUrl);
-    pvConvUrl = URL.createObjectURL(res.blob);
+    pvConvUrl = URL.createObjectURL(blob);
     pvConv.src = pvConvUrl;
     pvCfg.textContent = '（' + dpi + 'dpi・JPEG' + Math.round(q * 100) + '%）';
-    pvPageWidthPt = res.pageWidthPt; applyPvZoom();
-    updateEstimate(res.blob.size);
+    pvPageWidthPt = widthPt; applyPvZoom();
+    updateEstimate(estBytes);
   } catch (e) {
     console.warn('変換後プレビュー描画スキップ:', e);
     pvEstimate.textContent = 'このページはプレビューできませんでした（書き出しは可能です）';
@@ -751,7 +798,7 @@ function updateEstimate(convBytes) {
     + '<span class="pv-est-detail">サンプル1ページ ' + escapeHtml(fmtSize(convBytes)) + ' × 全' + nPages + 'ページ で概算</span>';
   pvNote.textContent = settings.rasterize
     ? '※強力圧縮ONの見え方・容量です（実際の書き出しとほぼ一致します）'
-    : '※これは「画像化したとき」の目安です。実際の書き出しでは文字がくっきり残り、容量はこれと同じかそれ以下になります';
+    : '※実際の書き出しと同じ処理での見え方です（文字はくっきり残ります）。容量は1ページ分からの概算で、実際は同じかやや小さくなります';
 }
 
 /* ---- プレビューのズーム＆パン（既定100%・スライダーで拡大縮小・マウスドラッグでパン・左右同期） ---- */
