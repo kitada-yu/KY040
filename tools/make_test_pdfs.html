@@ -47,7 +47,7 @@
 </p>
 
 <div class="all-row">
-  <button type="button" id="allBtn" class="btn">3種すべて生成してダウンロード</button>
+  <button type="button" id="allBtn" class="btn">4種すべて生成してダウンロード</button>
 </div>
 
 <div class="card">
@@ -72,6 +72,14 @@
   <strong>用途</strong>: 「画像なしPDFはほぼ縮まない」ことの確認・無劣化確認。</p>
   <button type="button" class="btn secondary" data-make="text">生成</button>
   <div class="status" data-status="text"></div>
+</div>
+
+<div class="card">
+  <h2>test_links.pdf</h2>
+  <p>URL・メールを可視テキストで描画し、その上に <code>/Link</code>(URI/mailto) 注釈を重ねた2ページ（1ページ目=回転なし2リンク、2ページ目=90度回転1リンク）。<br>
+  <strong>用途</strong>: 強力圧縮（画像化）で「リンクを残す」ON時にリンクが保持され、回転ページでも位置が合うことの確認。</p>
+  <button type="button" class="btn secondary" data-make="links">生成</button>
+  <div class="status" data-status="links"></div>
 </div>
 
 <script src="../lib/pdf-lib.min.js"></script>
@@ -155,11 +163,58 @@ async function makeTextOnly() {
   return doc.save();
 }
 
+// 4) 埋め込みリンク（URL/メール）付き。可視テキストの上に /Link(URI) 注釈を重ねる。
+//    低レベルpdf-lib API（context.obj/register + page.node の /Annots）で注釈を組む。
+function addLinks(doc, page, links) {
+  const { PDFName, PDFString } = PDFLib;
+  const ctx = doc.context;
+  const arr = ctx.obj([]);
+  for (const { url, rect } of links) {
+    const dict = ctx.obj({
+      Type: 'Annot', Subtype: 'Link', Rect: rect, Border: [0, 0, 0],
+      A: { Type: 'Action', S: 'URI', URI: PDFString.of(url) },
+    });
+    arr.push(ctx.register(dict));
+  }
+  page.node.set(PDFName.of('Annots'), arr);
+}
+async function makeLinks() {
+  const { degrees } = PDFLib;
+  const doc = await PDFDocument.create();
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const uSize = 14;
+  const url = 'https://example.com/news';
+  const email = 'info@example.jp';
+  const linkColor = rgb(0.1, 0.3, 0.8);
+
+  // Page 1: 回転なし・URL + メールの2リンク
+  const p1 = doc.addPage([595, 842]);
+  p1.drawText('Link test page 1 (no rotation)', { x: 50, y: 800, size: 16, font, color: rgb(0.1, 0.1, 0.1) });
+  p1.drawText('URL: ' + url, { x: 50, y: 700, size: uSize, font, color: linkColor });
+  p1.drawText('Mail: ' + email, { x: 50, y: 650, size: uSize, font, color: linkColor });
+  const urlW = font.widthOfTextAtSize('URL: ' + url, uSize);
+  const mailW = font.widthOfTextAtSize('Mail: ' + email, uSize);
+  addLinks(doc, p1, [
+    { url, rect: [50, 700 - 3, 50 + urlW, 700 + uSize] },
+    { url: 'mailto:' + email, rect: [50, 650 - 3, 50 + mailW, 650 + uSize] },
+  ]);
+
+  // Page 2: /Rotate 90 ・URL 1リンク（回転時の座標変換を検証）
+  const p2 = doc.addPage([595, 842]);
+  p2.setRotation(degrees(90));
+  p2.drawText('Link test page 2 (rotate 90)', { x: 50, y: 800, size: 16, font, color: rgb(0.1, 0.1, 0.1) });
+  p2.drawText('URL: ' + url, { x: 50, y: 700, size: uSize, font, color: linkColor });
+  addLinks(doc, p2, [{ url, rect: [50, 700 - 3, 50 + urlW, 700 + uSize] }]);
+
+  return doc.save();
+}
+
 async function run(key) {
   const map = {
     photo: ['test_photo.pdf', makePhoto],
     transparent: ['test_transparent.pdf', makeTransparent],
     text: ['test_text_only.pdf', makeTextOnly],
+    links: ['test_links.pdf', makeLinks],
   };
   const [name, fn] = map[key];
   setStatus(key, '生成中…');
@@ -177,7 +232,7 @@ document.querySelectorAll('[data-make]').forEach(btn => {
   btn.addEventListener('click', () => run(btn.dataset.make));
 });
 document.getElementById('allBtn').addEventListener('click', async () => {
-  for (const k of ['photo', 'transparent', 'text']) { await run(k); }
+  for (const k of ['photo', 'transparent', 'text', 'links']) { await run(k); }
 });
 </script>
 </body>

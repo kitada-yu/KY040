@@ -264,6 +264,12 @@
     margin-top: 8px; padding-top: 7px; border-top: 1px dashed var(--warn-border);
     color: var(--danger-text); font-weight: 600; font-size: var(--fs-body); line-height: 1.5;
   }
+  /* 強力圧縮の従属サブ項目（画像化ONのときだけ表示。軽くインデントして親子関係を示す） */
+  .raster-suboption {
+    margin-top: .7rem; margin-left: 14px;
+    padding-left: 14px; border-left: 2px solid var(--border);
+  }
+  .raster-suboption .setting-label { font-weight: 500; }
 
   /* 固定注記 */
   .footnotes { font-size: var(--fs-body); color: var(--text-muted); line-height: 1.6; margin-top: .3rem; }
@@ -387,6 +393,14 @@
       <span class="toggle"><input type="checkbox" id="rasterToggle"><span class="track"></span></span>
     </label>
     <div class="tips" id="tipRasterBox"><div id="tipRaster"></div></div>
+    <!-- 画像化ONのときだけ現れる従属サブ項目（既定ON） -->
+    <div class="raster-suboption" id="linkSubRow" hidden>
+      <label class="setting-label">
+        <span>URL・メールのリンクを残す</span>
+        <span class="toggle"><input type="checkbox" id="keepLinksToggle" checked><span class="track"></span></span>
+      </label>
+      <div class="tips" id="tipKeepLinksBox"><div id="tipKeepLinks"></div></div>
+    </div>
   </div>
 
   <!-- 発行版=編集ロック（要件§7.6・Phase 4.5） -->
@@ -501,6 +515,10 @@ const TIPS = {
     post: '、拡大すると粗くなります。通常の圧縮でサイズが減らないときの最終手段です',
     lightWarning: '画質が低い設定（最小・軽量）と併用すると、文字がかなり読みにくくなります',
   },
+  // 画像化ONのときだけ表示する従属項目のtips（既定ON）
+  keepLinks: {
+    text: '元々クリックできたURL・メールのリンクを、画像化後も押せるまま残します（見た目は画像のまま）。OFFにすると完全に画像だけになり、リンクは押せません',
+  },
   // 発行版=編集ロック（要件§7.6。正直さ重視で要点は残す）
   lock: {
     pre: '編集・ページの入れ替えがロックされます。このツールでも再編集できなくなるので、',
@@ -546,7 +564,7 @@ let sources = [];   // { name, bytes: Uint8Array, pdfjsDoc }
 let pages   = [];   // { key, srcIdx, pageIndex, rotation }
 let keyCounter = 0;
 const thumbCache = {};
-const settings = { quality: 2, stripInfo: true, rasterize: false, lock: false }; // 要件§8＋§7.6（qualityは4段階の添字・既定=標準）
+const settings = { quality: 2, stripInfo: true, rasterize: false, keepLinks: true, lock: false }; // 要件§8＋§7.6（qualityは4段階の添字・既定=標準・keepLinks=画像化時のリンク保持/既定ON）
 let lastExport = null; // { bytes, name }
 
 const fileInput      = document.getElementById('fileInput');
@@ -565,6 +583,9 @@ const rasterToggle   = document.getElementById('rasterToggle');
 const tipStrip       = document.getElementById('tipStrip');
 const tipRaster      = document.getElementById('tipRaster');
 const tipRasterBox   = document.getElementById('tipRasterBox');
+const linkSubRow     = document.getElementById('linkSubRow');
+const keepLinksToggle = document.getElementById('keepLinksToggle');
+const tipKeepLinks   = document.getElementById('tipKeepLinks');
 const lockToggle     = document.getElementById('lockToggle');
 const tipLock        = document.getElementById('tipLock');
 const tipLockBox     = document.getElementById('tipLockBox');
@@ -909,6 +930,9 @@ function renderTips() {
   tipRaster.innerHTML = rhtml;
   tipRasterBox.classList.toggle('warning', settings.rasterize);
 
+  linkSubRow.hidden = !settings.rasterize;   // 画像化ONのときだけ従属項目を表示
+  tipKeepLinks.textContent = TIPS.keepLinks.text;
+
   tipLock.innerHTML = emphHtml(TIPS.lock);
   tipLockBox.classList.toggle('warning', settings.lock);
 }
@@ -931,7 +955,10 @@ qualityTbody.addEventListener('click', (e) => {
 stripToggle.addEventListener('change', () => { settings.stripInfo = stripToggle.checked; });
 rasterToggle.addEventListener('change', () => {
   settings.rasterize = rasterToggle.checked;
-  renderTips(); // 警告色・軽量併用の追加警告を反映（文言のみ）
+  renderTips(); // 警告色・軽量併用の追加警告＋従属項目(リンク保持)の表示切替を反映（文言のみ）
+});
+keepLinksToggle.addEventListener('change', () => {
+  settings.keepLinks = keepLinksToggle.checked; // 画像化時にリンクを再埋め込みするか
 });
 lockToggle.addEventListener('change', () => {
   settings.lock = lockToggle.checked;
@@ -1003,12 +1030,33 @@ async function exportPdf(opts, onProgress) {
   return bytes;
 }
 
+/* 画像化したページに /Link(URI) 注釈を貼り直す（URL・メールをクリック可能に保持）。
+   links = [{ url, rect:[x1,y1,x2,y2] }]（rectはpdf-lib座標＝左下原点・pt）。
+   context.obj は文字列をPDF名に変換するため、URI値だけは PDFString.of で明示する。 */
+function addUriLinks(doc, page, links) {
+  const N = PDFLib.PDFName.of;
+  const ctx = doc.context;
+  const existing = page.node.get(N('Annots'));
+  const annots = existing instanceof PDFLib.PDFArray ? existing : ctx.obj([]);
+  for (const { url, rect } of links) {
+    const dict = ctx.obj({
+      Type: 'Annot', Subtype: 'Link',
+      Rect: rect,
+      Border: [0, 0, 0],                                        // 枠線を出さない
+      A: { Type: 'Action', S: 'URI', URI: PDFLib.PDFString.of(url) },
+    });
+    annots.push(ctx.register(dict));
+  }
+  page.node.set(N('Annots'), annots);
+}
+
 /* ============================================================
    強力圧縮: ページ丸ごと画像化（Phase 3-3。copyPages経路を使わない独立経路・計画書5章）
    - pdf.jsで各ページを描画→JPEG化→元の紙寸法で1枚画像として配置
    - 回転はviewportに焼き込むため出力ページに setRotation はかけない（二重回転防止）
    - 白背景を敷いて透過部分の黒潰れを防ぐ（最重要）
    - 1ページずつ逐次処理・即時解放（要件§12）。描画失敗は元のまま複製して継続（要件§9）
+   - opts.keepLinks時は元PDFの埋め込みリンク(URI)を同じ位置に貼り直す
    ============================================================ */
 async function exportRasterized(opts, onProgress) {
   const preset = QUALITY_PRESETS[opts.quality];
@@ -1035,6 +1083,21 @@ async function exportRasterized(opts, onProgress) {
       const newPage = out.addPage([base.width, base.height]);       // 紙寸法は元ページ（回転込み）を維持
       newPage.drawImage(jpg, { x: 0, y: 0, width: base.width, height: base.height });
       canvas.width = 0; canvas.height = 0;                          // 即時解放
+      // 埋め込みリンク（URL・メール）を保持（設定でONのときだけ）。失敗しても画像化ページ自体は壊さない
+      if (opts.keepLinks) {
+        try {
+          const annots = await page.getAnnotations({ intent: 'display' });
+          const links = [];
+          for (const a of annots) {
+            if (a.subtype !== 'Link' || !a.url) continue;           // 外部URI/mailtoのみ。内部リンク(dest)は対象外
+            const [vx1, vy1, vx2, vy2] = base.convertToViewportRectangle(a.rect); // 左上原点(pt)へ変換（回転込み）
+            const x1 = Math.min(vx1, vx2), x2 = Math.max(vx1, vx2);
+            const yTop = Math.min(vy1, vy2), yBot = Math.max(vy1, vy2);
+            links.push({ url: a.url, rect: [x1, base.height - yBot, x2, base.height - yTop] }); // 左下原点へy反転
+          }
+          if (links.length) addUriLinks(out, newPage, links);
+        } catch (e) { console.warn('リンク保持スキップ:', e); }
+      }
     } catch (e) {
       // 描画失敗ページは元のまま複製して継続（要件§9）
       console.warn('ページ画像化スキップ（元のまま複製）:', e);
