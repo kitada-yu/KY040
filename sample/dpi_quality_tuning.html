@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>画像化チューニング（DPI × JPEG品質）検証ツール</title>
+<style>
+  :root {
+    --bg: #f4f5f7; --panel: #fff; --line: #d7dbe0; --ink: #1c2530;
+    --muted: #5b6673; --accent: #2563eb; --accent-weak: #e6efff;
+    --good: #0f7b4f; --warn: #b45309;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    font-family: "Segoe UI", "Meiryo", system-ui, sans-serif;
+    background: var(--bg); color: var(--ink); font-size: 14px; line-height: 1.5;
+    display: flex; flex-direction: column; height: 100vh; overflow: hidden;
+  }
+  header {
+    background: var(--panel); border-bottom: 1px solid var(--line);
+    padding: 10px 16px; box-shadow: 0 1px 6px rgba(0,0,0,.05); flex: none;
+  }
+  h1 { font-size: 15px; margin: 0 0 8px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 10px 20px; align-items: flex-end; }
+  .field { display: flex; flex-direction: column; gap: 3px; }
+  .field label { font-size: 11px; color: var(--muted); font-weight: 600; }
+  .field input[type=text], .field input[type=number] {
+    padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; font-size: 13px;
+  }
+  .field input[type=text] { width: 200px; }
+  .field input[type=number] { width: 70px; }
+  button {
+    padding: 7px 14px; border: 1px solid var(--accent); background: var(--accent);
+    color: #fff; border-radius: 6px; font-size: 13px; cursor: pointer; font-weight: 600;
+  }
+  button.ghost { background: #fff; color: var(--accent); }
+  button:disabled { opacity: .5; cursor: default; }
+
+  .zoombar {
+    display: flex; align-items: center; gap: 10px; padding: 7px 16px;
+    background: var(--accent-weak); border-bottom: 1px solid var(--line); flex: none;
+  }
+  .zoombar .z-label { font-weight: 700; color: var(--accent); }
+  .zoombar input[type=range] { flex: 1; max-width: 360px; }
+  .zoombar .z-val { font-variant-numeric: tabular-nums; min-width: 52px; text-align: right; font-weight: 700; }
+  .zoombar .z-presets { display: flex; gap: 4px; }
+  .zoombar .z-presets button { padding: 4px 9px; background: #fff; color: var(--accent); font-size: 12px; }
+  .zoombar label.chk { display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
+
+  #drop {
+    margin: 24px 16px; padding: 40px; border: 2px dashed var(--accent);
+    border-radius: 12px; background: #fff; text-align: center; color: var(--muted);
+  }
+  #drop.hot { background: var(--accent-weak); }
+  #drop strong { color: var(--ink); }
+
+  #status { padding: 6px 16px; color: var(--muted); font-size: 13px; flex: none; background: var(--panel); border-bottom: 1px solid var(--line); }
+
+  /* 左右2ペイン */
+  #split { flex: 1; display: flex; min-height: 0; }
+  #split.hidden { display: none; }
+  .pane { flex: 1 1 50%; min-width: 0; display: flex; flex-direction: column; }
+  .pane + .pane { border-left: 2px solid var(--line); }
+  .pane-head {
+    flex: none; padding: 8px 10px; background: var(--panel); border-bottom: 1px solid var(--line);
+    display: flex; flex-direction: column; gap: 4px;
+  }
+  .pane-head select { padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; font-size: 13px; font-weight: 600; }
+  .pane-head .cap { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; min-height: 1.4em; }
+  .pane-head .cap.ref { color: var(--good); font-weight: 700; }
+  .pane-body { flex: 1; overflow: auto; background: #e9edf1; padding: 12px; }
+  .pane-body img { display: block; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.15); }
+  img.crisp { image-rendering: pixelated; }
+
+  @media (max-width: 760px) {
+    body { overflow: auto; height: auto; }
+    #split { flex-direction: column; }
+    .pane + .pane { border-left: none; border-top: 2px solid var(--line); }
+    .pane-body { min-height: 60vh; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>画像化チューニング — 左右で見比べ（DPI × JPEG品質）</h1>
+  <div class="controls">
+    <div class="field">
+      <label>DPI 一覧（カンマ区切り）</label>
+      <input type="text" id="dpiList" value="120,150,200,250,300">
+    </div>
+    <div class="field">
+      <label>JPEG品質 一覧 %（カンマ区切り）</label>
+      <input type="text" id="qList" value="70,80,90">
+    </div>
+    <div class="field">
+      <label>対象ページ</label>
+      <input type="number" id="pageNo" value="1" min="1" step="1">
+    </div>
+    <div class="field">
+      <label>基準（無加工）DPI</label>
+      <input type="number" id="refDpi" value="300" min="72" step="10">
+    </div>
+    <div class="field">
+      <label>&nbsp;</label>
+      <button id="renderBtn" disabled>この設定で作り直す</button>
+    </div>
+    <div class="field">
+      <label>実PDF書き出し（全ページ）</label>
+      <div style="display:flex;gap:6px;align-items:center">
+        <input type="number" id="expDpi" value="200" min="72" step="10" title="DPI">
+        <input type="number" id="expQ" value="85" min="1" max="100" step="1" title="品質%">
+        <button class="ghost" id="exportBtn" disabled>PDF書き出し</button>
+      </div>
+    </div>
+    <div class="field">
+      <label>別のPDFを使う</label>
+      <button class="ghost" id="pickBtn">ファイルを選択</button>
+      <input type="file" id="file" accept="application/pdf" hidden>
+    </div>
+  </div>
+</header>
+
+<div class="zoombar" id="zoombar" hidden>
+  <span class="z-label">表示倍率</span>
+  <input type="range" id="zoom" min="25" max="600" step="5" value="100">
+  <span class="z-val" id="zoomVal">100%</span>
+  <div class="z-presets">
+    <button data-z="50">50%</button>
+    <button data-z="100">100%</button>
+    <button data-z="150">150%</button>
+    <button data-z="200">200%</button>
+    <button data-z="400">400%</button>
+  </div>
+  <label class="chk"><input type="checkbox" id="syncScroll" checked> 左右スクロール同期</label>
+  <label class="chk"><input type="checkbox" id="crisp"> 実ピクセルをくっきり</label>
+</div>
+
+<div id="drop">
+  <p>PDFをここに<strong>ドラッグ＆ドロップ</strong>、または上の「ファイルを選択」から開いてください。</p>
+  <p style="font-size:12px">（file:// のダブルクリック起動でも動作します）</p>
+</div>
+
+<div id="status" hidden></div>
+
+<div id="split" class="hidden">
+  <div class="pane">
+    <div class="pane-head">
+      <select id="selL"></select>
+      <div class="cap" id="capL"></div>
+    </div>
+    <div class="pane-body" id="bodyL"><img id="imgL" alt="左"></div>
+  </div>
+  <div class="pane">
+    <div class="pane-head">
+      <select id="selR"></select>
+      <div class="cap" id="capR"></div>
+    </div>
+    <div class="pane-body" id="bodyR"><img id="imgR" alt="右"></div>
+  </div>
+</div>
+
+<script src="../lib/pdf-lib.min.js"></script>
+<script src="../lib/pdf.min.js"></script>
+<script>
+  // index.html と同じ file:// 対応（worker を通常スクリプトとして読み込む）
+  if (location.protocol === 'file:') {
+    document.write('<script src="../lib/pdf.worker.min.js"><\/script>');
+  } else {
+    pdfjsLib.GlobalWorkerOptions.workerSrc = '../lib/pdf.worker.min.js';
+  }
+</script>
+<script>
+'use strict';
+
+const MAX_CANVAS_AREA = 16000000; // 本番 index.html と同値（iOS Canvas面積上限対策）
+const SAMPLE_NAME = 'PDF-XChange Editor ボリュームライセンス管理 調査メモ.pdf';
+
+const $ = (id) => document.getElementById(id);
+const drop = $('drop'), statusEl = $('status'), split = $('split');
+const zoombar = $('zoombar'), zoom = $('zoom'), zoomVal = $('zoomVal'), crisp = $('crisp'), syncScroll = $('syncScroll');
+const selL = $('selL'), selR = $('selR'), imgL = $('imgL'), imgR = $('imgR');
+const capL = $('capL'), capR = $('capR'), bodyL = $('bodyL'), bodyR = $('bodyR');
+
+let pdfDoc = null;       // pdf.js document
+let pdfBytes = null;     // Uint8Array（書き出し用）
+let originalBytes = 0;   // 元PDFのファイルサイズ（％計算の基準）
+let variants = [];       // { key, label, url, natW, natH, bytes, pct, isRef }
+let pageWidthPt = 0;     // 表示中ページの紙幅(pt)。全variant共通
+let nPages = 0;
+
+function setStatus(msg) { statusEl.hidden = false; statusEl.textContent = msg; }
+function fmtKB(b) { return (b / 1024).toFixed(0) + ' KB'; }
+function fmtMB(b) { return (b / 1024 / 1024).toFixed(1) + ' MB'; }
+
+/* ---------- 読み込み ---------- */
+async function loadBytes(bytes, name) {
+  try {
+    setStatus('PDFを解析中…');
+    pdfBytes = bytes;
+    originalBytes = bytes.length;
+    if (pdfDoc) { try { pdfDoc.destroy(); } catch(e){} }
+    pdfDoc = await pdfjsLib.getDocument({ data: bytes.slice() }).promise; // 要件§12: slice複製
+    drop.hidden = true;
+    $('renderBtn').disabled = false;
+    $('exportBtn').disabled = false;
+    nPages = pdfDoc.numPages;
+    $('pageNo').max = nPages;
+    setStatus(`読み込み完了: ${name}（全 ${nPages} ページ）`);
+    render();
+  } catch (e) {
+    setStatus('読み込みに失敗しました: ' + e.message);
+    console.error(e);
+  }
+}
+
+function handleFile(file) {
+  const r = new FileReader();
+  r.onload = () => loadBytes(new Uint8Array(r.result), file.name);
+  r.readAsArrayBuffer(file);
+}
+
+$('pickBtn').onclick = () => $('file').click();
+$('file').onchange = (e) => { if (e.target.files[0]) handleFile(e.target.files[0]); };
+
+drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('hot'); });
+drop.addEventListener('dragleave', () => drop.classList.remove('hot'));
+drop.addEventListener('drop', (e) => {
+  e.preventDefault(); drop.classList.remove('hot');
+  if (e.dataTransfer.files[0]) handleFile(e.dataTransfer.files[0]);
+});
+
+// http(s) 環境ではサンプルを自動読み込み（file:// では失敗するのでD&Dへ誘導）
+(async function tryAutoLoad() {
+  if (location.protocol === 'file:') return;
+  try {
+    const res = await fetch('./' + encodeURIComponent(SAMPLE_NAME));
+    if (res.ok) loadBytes(new Uint8Array(await res.arrayBuffer()), SAMPLE_NAME);
+  } catch (e) { /* D&Dで手動 */ }
+})();
+
+/* ---------- ラスタライズ（本番と同一パイプライン） ---------- */
+function parseList(str) {
+  return str.split(',').map(s => parseFloat(s.trim())).filter(n => n > 0);
+}
+
+async function rasterize(pageIndex, dpi, jpegQuality, asPngLossless) {
+  const page = await pdfDoc.getPage(pageIndex + 1);
+  const rotation = page.rotate % 360;
+  const base = page.getViewport({ scale: 1, rotation });
+  let scale = dpi / 72;
+  scale = Math.min(scale, Math.sqrt(MAX_CANVAS_AREA / (base.width * base.height)));
+  const vp = page.getViewport({ scale, rotation });
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(vp.width);
+  canvas.height = Math.round(vp.height);
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+  await page.render({ canvasContext: ctx, viewport: vp }).promise;
+  const blob = asPngLossless
+    ? await new Promise(r => canvas.toBlob(r, 'image/png'))
+    : await new Promise(r => canvas.toBlob(r, 'image/jpeg', jpegQuality));
+  const natW = canvas.width, natH = canvas.height;
+  canvas.width = 0; canvas.height = 0;
+  return { blob, natW, natH, pageWidthPt: base.width };
+}
+
+/* ---------- 全variantを作成→プルダウンに反映 ---------- */
+async function render() {
+  if (!pdfDoc) return;
+  const dpis = parseList($('dpiList').value);
+  const qs = parseList($('qList').value).map(q => Math.min(1, q / 100));
+  const pageIndex = Math.max(0, Math.min(nPages - 1, (parseInt($('pageNo').value, 10) || 1) - 1));
+  const refDpi = parseFloat($('refDpi').value) || 300;
+  if (!dpis.length || !qs.length) { setStatus('DPIと品質を1つ以上入力してください。'); return; }
+
+  const prevL = selL.value, prevR = selR.value; // 選択を可能なら維持
+  $('renderBtn').disabled = true;
+  variants.forEach(v => URL.revokeObjectURL(v.url));
+  variants = [];
+
+  // 基準（無加工・無圧縮PNG）
+  setStatus(`基準（無加工 ${refDpi}dpi）を作成中…`);
+  const ref = await rasterize(pageIndex, refDpi, 1, true);
+  pageWidthPt = ref.pageWidthPt;
+  variants.push({
+    key: 'ref', isRef: true,
+    label: `無加工（基準・${refDpi}dpi 無圧縮）`,
+    url: URL.createObjectURL(ref.blob), natW: ref.natW, natH: ref.natH, bytes: ref.blob.size
+  });
+
+  // DPI × 品質
+  const total = dpis.length * qs.length;
+  let n = 0;
+  for (const dpi of dpis) {
+    for (const q of qs) {
+      n++;
+      setStatus(`作成中… ${n}/${total}（${dpi}dpi / 品質${Math.round(q*100)}%）`);
+      const r = await rasterize(pageIndex, dpi, q, false);
+      const estTotal = r.blob.size * nPages;                          // 全ページ画像化した推定サイズ
+      const pct = originalBytes ? Math.round(estTotal / originalBytes * 100) : null; // 元ファイル比%
+      variants.push({
+        key: `${dpi}-${Math.round(q*100)}`, isRef: false,
+        label: `${dpi}dpi / 品質${Math.round(q*100)}%（元の約${pct}% ・ ${fmtKB(r.blob.size)}/頁）`,
+        dpi, q: Math.round(q*100),
+        url: URL.createObjectURL(r.blob), natW: r.natW, natH: r.natH, bytes: r.blob.size, pct
+      });
+    }
+  }
+
+  // プルダウン再構築
+  const opts = variants.map(v => `<option value="${v.key}">${v.label}</option>`).join('');
+  selL.innerHTML = opts; selR.innerHTML = opts;
+  // 既定: 左=無加工、右=最初のJPEG（前回選択が残っていれば優先）
+  const keys = variants.map(v => v.key);
+  selL.value = keys.includes(prevL) ? prevL : 'ref';
+  selR.value = keys.includes(prevR) ? prevR : (variants[1] ? variants[1].key : 'ref');
+
+  split.classList.remove('hidden');
+  zoombar.hidden = false;
+  showPane('L'); showPane('R');
+  applyZoom();
+  $('renderBtn').disabled = false;
+  setStatus(`完了。${pageIndex+1}ページ目・${total}通り＋基準を用意。元ファイル ${fmtMB(originalBytes)}。「元の約○%」は全ページ画像化した推定サイズ÷元ファイルの目安です（全${nPages}ページ）。`);
+}
+
+/* ---------- ペイン表示 ---------- */
+function findVariant(key) { return variants.find(v => v.key === key); }
+
+function showPane(side) {
+  const sel = side === 'L' ? selL : selR;
+  const img = side === 'L' ? imgL : imgR;
+  const cap = side === 'L' ? capL : capR;
+  const v = findVariant(sel.value);
+  if (!v) return;
+  img.src = v.url;
+  cap.classList.toggle('ref', !!v.isRef);
+  const tot = v.isRef ? '' : ` ・ 全${nPages}ページで約 ${fmtMB(v.bytes * nPages)}（元の約${v.pct}%）`;
+  cap.textContent = `${v.natW}×${v.natH}px ・ ${v.isRef ? fmtMB(v.bytes)+'（この画像）' : fmtKB(v.bytes)+'/ページ'}${tot}`;
+  img.style.width = (pageWidthPt * (+zoom.value/100)) + 'px';
+  img.classList.toggle('crisp', crisp.checked);
+}
+
+selL.addEventListener('change', () => showPane('L'));
+selR.addEventListener('change', () => showPane('R'));
+
+/* ---------- 倍率（再描画なし・CSS幅だけ変更＝即時） ---------- */
+function applyZoom() {
+  const z = +zoom.value / 100;
+  zoomVal.textContent = Math.round(z * 100) + '%';
+  // 中心位置を維持（左ペイン基準）
+  const b = bodyL;
+  const fx = b.scrollWidth  > b.clientWidth  ? (b.scrollLeft + b.clientWidth/2)  / b.scrollWidth  : 0.5;
+  const fy = b.scrollHeight > b.clientHeight ? (b.scrollTop  + b.clientHeight/2) / b.scrollHeight : 0;
+  for (const im of [imgL, imgR]) {
+    if (pageWidthPt) im.style.width = (pageWidthPt * z) + 'px';
+    im.classList.toggle('crisp', crisp.checked);
+  }
+  requestAnimationFrame(() => {
+    for (const bd of [bodyL, bodyR]) {
+      bd.scrollLeft = Math.max(0, fx * bd.scrollWidth  - bd.clientWidth/2);
+      bd.scrollTop  = Math.max(0, fy * bd.scrollHeight - bd.clientHeight/2);
+    }
+  });
+}
+zoom.addEventListener('input', applyZoom);
+crisp.addEventListener('change', applyZoom);
+document.querySelectorAll('.z-presets button').forEach(b =>
+  b.addEventListener('click', () => { zoom.value = b.dataset.z; applyZoom(); }));
+
+/* ---------- 左右スクロール同期 ---------- */
+let syncing = false;
+function linkScroll(from, to) {
+  from.addEventListener('scroll', () => {
+    if (!syncScroll.checked || syncing) return;
+    syncing = true;
+    to.scrollTop = from.scrollTop;
+    to.scrollLeft = from.scrollLeft;
+    requestAnimationFrame(() => { syncing = false; });
+  });
+}
+linkScroll(bodyL, bodyR);
+linkScroll(bodyR, bodyL);
+
+$('renderBtn').onclick = render;
+
+/* ---------- 実PDF書き出し（本番 exportRasterized 相当・全ページ） ---------- */
+$('exportBtn').onclick = async () => {
+  if (!pdfDoc) return;
+  const dpi = parseFloat($('expDpi').value) || 200;
+  const quality = Math.min(1, (parseFloat($('expQ').value) || 85) / 100);
+  $('exportBtn').disabled = true;
+  try {
+    const out = await PDFLib.PDFDocument.create();
+    for (let i = 0; i < nPages; i++) {
+      setStatus(`PDF書き出し中… ${i+1}/${nPages}ページ（${dpi}dpi / 品質${Math.round(quality*100)}%）`);
+      const page = await pdfDoc.getPage(i + 1);
+      const rotation = page.rotate % 360;
+      const base = page.getViewport({ scale: 1, rotation });
+      let scale = dpi / 72;
+      scale = Math.min(scale, Math.sqrt(MAX_CANVAS_AREA / (base.width * base.height)));
+      const vp = page.getViewport({ scale, rotation });
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(vp.width); canvas.height = Math.round(vp.height);
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+      await page.render({ canvasContext: ctx, viewport: vp }).promise;
+      const blob = await new Promise(r => canvas.toBlob(r, 'image/jpeg', quality));
+      const jpg = await out.embedJpg(new Uint8Array(await blob.arrayBuffer()));
+      const np = out.addPage([base.width, base.height]);
+      np.drawImage(jpg, { x: 0, y: 0, width: base.width, height: base.height });
+      canvas.width = 0; canvas.height = 0;
+    }
+    const bytes = await out.save();
+    const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+    const a = document.createElement('a');
+    a.href = url; a.download = `raster_${dpi}dpi_q${Math.round(quality*100)}.pdf`; a.click();
+    setStatus(`PDF書き出し完了: ${a.download}（${fmtMB(bytes.length)}）`);
+  } catch (e) {
+    setStatus('書き出し失敗: ' + e.message); console.error(e);
+  } finally {
+    $('exportBtn').disabled = false;
+  }
+};
+</script>
+</body>
+</html>
