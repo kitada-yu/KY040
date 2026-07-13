@@ -202,36 +202,118 @@
   }
   label.setting-label { cursor: pointer; }
 
-  /* 画質比較表（行=画質・列=項目のラジオ選択。旧スライダーを置換） */
-  .quality-table-wrap {
-    margin-top: 8px; overflow-x: auto; -webkit-overflow-scrolling: touch;
-    border: 0.5px solid var(--border); border-radius: var(--radius);
+  /* セクション見出し + ？ボタン */
+  .section-head { display: flex; align-items: center; gap: 8px; margin: 0 0 1rem; padding-bottom: .55rem; border-bottom: 1px solid var(--border); }
+  .section-head .section-title { margin: 0; padding: 0; border: none; }
+
+  /* ？ヘルプボタン（丸型・控えめ→ホバー/フォーカスでアクセント。押すと解説をポップアップ） */
+  .help-btn {
+    flex: none; width: 20px; height: 20px; padding: 0; border-radius: 50%;
+    border: 1px solid var(--border-strong); background: var(--surface-2);
+    color: var(--text-muted); font-size: var(--fs-cap); font-weight: 700; line-height: 1;
+    cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
+    transition: color .12s, border-color .12s, background .12s;
   }
-  .quality-table {
-    width: 100%; min-width: 460px; border-collapse: collapse;
-    font-size: var(--fs-body); line-height: 1.5;
+  .help-btn:hover, .help-btn:focus-visible { color: var(--accent); border-color: var(--accent); background: var(--accent-bg); }
+  .help-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  /* setting-label 内: テキスト＋？を左に束ね、トグルは右（space-between） */
+  .setting-label .label-main { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+  .label-toggle { cursor: pointer; }
+
+  /* 画質: プリセットchip（既存の選択行の見た目を踏襲＝アクセント地＋アクセント枠） */
+  .preset-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0 4px; }
+  .chip {
+    padding: 7px 14px; border-radius: 999px; border: 1px solid var(--border-strong);
+    background: var(--surface-2); color: var(--text-secondary);
+    font-size: var(--fs-body); font-weight: 600; cursor: pointer; transition: color .12s, border-color .12s, background .12s;
   }
-  .quality-table th {
-    font-size: var(--fs-cap); font-weight: 600; color: var(--text-secondary);
-    text-align: left; padding: 8px 10px; vertical-align: bottom;
-    background: var(--surface-1); border-bottom: 1px solid var(--border); white-space: nowrap;
+  .chip:hover { border-color: var(--accent); color: var(--accent-strong); }
+  .chip.selected { background: var(--accent-bg); border-color: var(--accent); color: var(--accent-strong); box-shadow: inset 0 0 0 1px var(--accent); }
+  .chip-custom { margin-left: auto; font-size: var(--fs-cap); color: var(--text-muted); }
+  .chip-custom.active { color: var(--accent-strong); font-weight: 700; }
+
+  /* スライダー（解像度・JPEG品質。つまみは既存トグルのノブに合わせる） */
+  .slider-row { margin: 14px 0; }
+  .slider-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+  .slider-name { font-size: var(--fs-label); font-weight: 600; color: var(--text-primary); }
+  .slider-sub { font-size: var(--fs-cap); font-weight: 400; color: var(--text-muted); margin-left: 8px; }
+  .slider-val { font-size: var(--fs-label); font-weight: 700; color: var(--accent-strong); font-variant-numeric: tabular-nums; }
+  input[type=range].slider {
+    -webkit-appearance: none; appearance: none; width: 100%; height: 6px; margin: 10px 0 0;
+    border-radius: 999px; background: var(--border); cursor: pointer;
   }
-  .quality-table th.qt-lose { color: var(--tip-lose); }
-  .quality-table td {
-    padding: 9px 10px; vertical-align: top;
-    border-top: 0.5px solid var(--border); color: var(--text-primary);
+  input[type=range].slider:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+  input[type=range].slider::-webkit-slider-thumb {
+    -webkit-appearance: none; appearance: none; width: 22px; height: 22px; border-radius: 50%;
+    background: var(--surface-2); border: 2px solid var(--accent); box-shadow: var(--shadow-key); cursor: pointer; margin-top: -8px;
   }
-  .quality-table tbody tr:first-child td { border-top: none; }
-  .qt-pick { width: 1%; white-space: nowrap; }
-  .qt-radio { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; }
-  .qt-radio input { accent-color: var(--accent); width: 17px; height: 17px; margin: 0; flex: none; cursor: pointer; }
-  .qt-name { font-size: var(--fs-body); font-weight: 600; color: var(--text-primary); }
-  .qt-row { cursor: pointer; transition: background .12s; }
-  .qt-row:hover { background: var(--surface-1); }
-  .qt-row.selected { background: var(--accent-bg); }
-  .qt-row.selected td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
-  .qt-row.selected .qt-name { color: var(--accent-strong); }
-  .quality-note { font-size: var(--fs-body); color: var(--tip-keep); margin: 8px 2px 0; line-height: 1.5; }
+  input[type=range].slider::-moz-range-thumb {
+    width: 20px; height: 20px; border-radius: 50%; background: var(--surface-2);
+    border: 2px solid var(--accent); box-shadow: var(--shadow-key); cursor: pointer;
+  }
+  input[type=range].slider::-moz-range-track { height: 6px; border-radius: 999px; background: var(--border); }
+  .quality-use { font-size: var(--fs-body); color: var(--text-secondary); margin: 12px 2px 0; line-height: 1.5; }
+  .quality-textnote { font-size: var(--fs-cap); color: var(--tip-keep); margin: 10px 2px 0; line-height: 1.5; }
+  .quality-textnote[hidden] { display: none; }
+
+  /* プレビュー（原本↔変換後の左右比較。読み込み後だけ表示） */
+  .preview-tune[hidden] { display: none; }
+  .pv-sample-row { display: flex; align-items: center; gap: 10px; margin: 8px 0 12px; flex-wrap: wrap; }
+  .pv-sample-label { font-size: var(--fs-body); color: var(--text-secondary); }
+  .pv-sample-row select {
+    padding: 7px 10px; font: inherit; font-size: var(--fs-body);
+    border: 1px solid var(--border-strong); border-radius: var(--radius);
+    background: var(--surface-2); color: var(--text-primary);
+  }
+  .pv-split { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .pv-pane { margin: 0; min-width: 0; }
+  .pv-cap-title { font-size: var(--fs-cap); font-weight: 700; color: var(--text-secondary); margin-bottom: 5px; letter-spacing: .02em; }
+  .pv-cap-cfg { font-weight: 400; color: var(--text-muted); }
+  /* プレビューのズーム操作（既定100%・ドラッグでパン・スライダーで拡大縮小） */
+  .pv-zoombar { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; flex-wrap: wrap; }
+  .pv-zoom-label { font-size: var(--fs-cap); font-weight: 600; color: var(--text-secondary); }
+  input[type=range].pv-zoom { flex: 1 1 120px; min-width: 110px; max-width: 240px; margin: 0; }
+  .pv-zoom-val { font-size: var(--fs-body); font-weight: 700; color: var(--accent-strong); font-variant-numeric: tabular-nums; min-width: 44px; }
+  .pv-fit-btn { flex: none; padding: 5px 12px; border-radius: 999px; border: 1px solid var(--border-strong); background: var(--surface-2); color: var(--text-secondary); font-size: var(--fs-cap); font-weight: 600; cursor: pointer; }
+  .pv-fit-btn:hover, .pv-fit-btn:focus-visible { border-color: var(--accent); color: var(--accent-strong); }
+  .pv-imgwrap {
+    background: var(--surface-1); border: 0.5px solid var(--border); border-radius: 6px;
+    padding: 8px; height: 52vh; overflow: auto; cursor: grab;
+    transition: opacity .12s; overscroll-behavior: contain;
+  }
+  .pv-imgwrap.grabbing { cursor: grabbing; }
+  /* pointer-events:none で画像自身のネイティブなドラッグ（ゴースト画像）を無効化し、パン操作を枠が受け取る */
+  .pv-imgwrap img { display: block; height: auto; max-width: none; background: #fff; box-shadow: var(--shadow-sm); user-select: none; -webkit-user-drag: none; pointer-events: none; }
+  .pv-imgwrap.loading { opacity: .5; }
+  .pv-imgwrap .pv-empty { color: var(--text-muted); font-size: var(--fs-body); padding: 1.5rem 0; }
+  .pv-estimate { font-size: var(--fs-label); color: var(--text-primary); margin-top: 12px; line-height: 1.55; }
+  .pv-estimate .good { color: var(--tip-keep); font-weight: 700; }
+  .pv-estimate .over { color: var(--warn-text); font-weight: 700; }
+  .pv-est-detail { display: block; font-size: var(--fs-cap); color: var(--text-muted); margin-top: 4px; }
+  .pv-note { font-size: var(--fs-cap); color: var(--text-muted); margin: 7px 2px 0; line-height: 1.5; }
+
+  @media (max-width: 600px) {
+    .pv-split { grid-template-columns: 1fr; }
+    .pv-imgwrap { height: 62vh; }
+  }
+
+  /* ？ポップアップ（ネイティブ<dialog>＝Esc/バックドロップ/フォーカス制御が標準） */
+  dialog.help-pop {
+    max-width: 460px; width: calc(100% - 32px); border: 0.5px solid var(--border-strong);
+    border-radius: var(--radius); padding: 0; background: var(--surface-2); color: var(--text-primary);
+    box-shadow: var(--shadow-pop);
+  }
+  dialog.help-pop::backdrop { background: var(--overlay); }
+  .help-pop-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; border-bottom: 1px solid var(--border); }
+  .help-pop-title { font-size: var(--fs-label); font-weight: 700; }
+  .help-pop-close { flex: none; width: 30px; height: 30px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface-1); color: var(--text-secondary); font-size: 16px; line-height: 1; cursor: pointer; }
+  .help-pop-close:hover { background: var(--surface-2); border-color: var(--border-strong); }
+  .help-pop-body { padding: 14px 16px; font-size: var(--fs-body); line-height: 1.6; }
+  .help-pop-body p { margin: 0 0 .7em; }
+  .help-pop-body p:last-child { margin-bottom: 0; }
+  .help-pop-body ul { margin: 0; padding-left: 1.2em; }
+  .help-pop-body li { margin-bottom: .35em; }
 
   /* トグル（スイッチ型） */
   .toggle { position: relative; display: inline-flex; align-items: center; flex: none; }
@@ -252,14 +334,7 @@
   .toggle input:checked + .track::after { transform: translateX(18px); }
   .toggle input:focus-visible + .track { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-  /* tips（トグルの説明。常時表示。font-size未指定だと既定16pxを継ぐため明示） */
-  .tips {
-    border: 0.5px solid var(--border); border-left: 3px solid var(--border-strong);
-    border-radius: 6px; background: var(--surface-1);
-    padding: .7rem .85rem; margin-top: .6rem;
-    font-size: var(--fs-body); line-height: 1.55; color: var(--text-primary);
-  }
-  .tips.warning { background: var(--warn-bg); border-color: var(--warn-border); border-left-color: var(--warn-strong); }
+  /* インライン安全警告に付ける追加の赤字（強力圧縮＋低解像度の併用時）。要件v8で常時表示を維持する4警告のうちの1つ */
   .tips-extra-warn {
     margin-top: 8px; padding-top: 7px; border-top: 1px dashed var(--warn-border);
     color: var(--danger-text); font-weight: 600; font-size: var(--fs-body); line-height: 1.5;
@@ -358,61 +433,97 @@
 
 <!-- 書き出し設定エリア（要件§4・§7.5。設定を先頭に表示し、ページ一覧はこの下） -->
 <section class="panel settings" id="settingsPanel">
-  <h2 class="section-title">書き出し設定</h2>
-
-  <div class="setting-row">
-    <div class="setting-label"><span>画像の画質</span></div>
-    <div class="quality-table-wrap">
-      <table class="quality-table" aria-label="画像の画質">
-        <thead>
-          <tr>
-            <th scope="col" class="qt-pick">画質</th>
-            <th scope="col">起きること</th>
-            <th scope="col" class="qt-lose">犠牲になるもの</th>
-            <th scope="col">向いている用途</th>
-          </tr>
-        </thead>
-        <tbody id="qualityTbody"></tbody>
-      </table>
-    </div>
-    <div class="raster-note" id="qualityWarn" hidden></div>
-    <p class="quality-note" id="qualityNote"></p>
+  <div class="section-head">
+    <h2 class="section-title">書き出し設定</h2>
+    <button type="button" class="help-btn" data-help="export" aria-label="書き出しで常に起きることの説明">?</button>
   </div>
 
+  <!-- 圧縮方法をまず選ぶ: 強力圧縮＝ページを画像化（要件v8: 画質より前に配置。ON/OFFで画質スライダーの意味が変わるため） -->
   <div class="setting-row">
-    <label class="setting-label">
-      <span>不要な情報を削除</span>
-      <span class="toggle"><input type="checkbox" id="stripToggle" checked><span class="track"></span></span>
-    </label>
-    <div class="tips" id="tipStripBox"><div id="tipStrip"></div></div>
-  </div>
-
-  <div class="setting-row">
-    <label class="setting-label">
-      <span>強力圧縮：ページを画像化</span>
+    <div class="setting-label">
+      <span class="label-main"><label class="label-toggle" for="rasterToggle">強力圧縮：ページを画像化</label><button type="button" class="help-btn" data-help="raster" aria-label="強力圧縮についての説明">?</button></span>
       <span class="toggle"><input type="checkbox" id="rasterToggle"><span class="track"></span></span>
-    </label>
-    <div class="tips" id="tipRasterBox"><div id="tipRaster"></div></div>
+    </div>
+    <div class="raster-note" id="rasterWarn" hidden></div>
     <!-- 画像化ONのときだけ現れる従属サブ項目（既定ON） -->
     <div class="raster-suboption" id="linkSubRow" hidden>
-      <label class="setting-label">
-        <span>URL・メールのリンクを残す</span>
+      <div class="setting-label">
+        <span class="label-main"><label class="label-toggle" for="keepLinksToggle">URL・メールのリンクを残す</label><button type="button" class="help-btn" data-help="keepLinks" aria-label="リンク保持についての説明">?</button></span>
         <span class="toggle"><input type="checkbox" id="keepLinksToggle" checked><span class="track"></span></span>
-      </label>
-      <div class="tips" id="tipKeepLinksBox"><div id="tipKeepLinks"></div></div>
+      </div>
     </div>
   </div>
 
-  <!-- 発行版=編集ロック（要件§7.6・Phase 4.5） -->
+  <!-- 画像の画質: プリセットchip + 解像度/JPEG品質スライダー（要件v8。旧・比較表を置換。強力圧縮の選択を受けて副ラベルが変わる） -->
   <div class="setting-row">
-    <label class="setting-label">
-      <span>発行版として書き出す（編集をロック）</span>
-      <span class="toggle"><input type="checkbox" id="lockToggle"><span class="track"></span></span>
-    </label>
-    <div class="tips" id="tipLockBox"><div id="tipLock"></div></div>
+    <div class="setting-label">
+      <span class="label-main"><span>画像の画質</span><button type="button" class="help-btn" data-help="quality" aria-label="画質についての説明">?</button></span>
+    </div>
+    <div class="preset-chips" id="presetChips" role="group" aria-label="画質プリセット"></div>
+    <div class="slider-row">
+      <div class="slider-head">
+        <span class="slider-name">解像度<span class="slider-sub" id="dpiSub"></span></span>
+        <span class="slider-val" id="dpiVal"></span>
+      </div>
+      <input type="range" class="slider" id="dpiSlider" min="72" max="400" step="1" value="150" aria-label="解像度（dpi）">
+    </div>
+    <div class="slider-row">
+      <div class="slider-head">
+        <span class="slider-name">JPEG品質<span class="slider-sub" id="qSub"></span></span>
+        <span class="slider-val" id="qVal"></span>
+      </div>
+      <input type="range" class="slider" id="qSlider" min="60" max="95" step="1" value="75" aria-label="JPEG品質（%）">
+    </div>
+    <p class="quality-textnote" id="qualityTextNote" hidden></p>
+    <p class="quality-use" id="qualityUse"></p>
+    <div class="raster-note" id="qualityWarn" hidden></div>
   </div>
 
-  <div class="footnotes" id="footnotes"></div>
+  <!-- プレビュー: 原本↔変換後の左右比較（PDF読込後に表示。要件v8） -->
+  <div class="setting-row preview-tune" id="previewTune" hidden>
+    <div class="setting-label">
+      <span class="label-main"><span>プレビュー（見え方と容量の目安）</span><button type="button" class="help-btn" data-help="preview" aria-label="プレビューの見かたの説明">?</button></span>
+    </div>
+    <div class="pv-sample-row">
+      <label class="pv-sample-label" for="sampleSel">サンプルページ</label>
+      <select id="sampleSel" aria-label="プレビューするサンプルページ"></select>
+    </div>
+    <div class="pv-zoombar">
+      <span class="pv-zoom-label">表示倍率</span>
+      <input type="range" class="slider pv-zoom" id="pvZoom" min="25" max="400" step="5" value="100" aria-label="プレビューの表示倍率">
+      <span class="pv-zoom-val" id="pvZoomVal">100%</span>
+      <button type="button" class="pv-fit-btn" id="pvFitBtn">全体を表示</button>
+    </div>
+    <div class="pv-split">
+      <figure class="pv-pane">
+        <figcaption class="pv-cap-title">原本</figcaption>
+        <div class="pv-imgwrap" id="pvOrigWrap"><img id="pvOrig" alt="サンプルページの原本"></div>
+      </figure>
+      <figure class="pv-pane">
+        <figcaption class="pv-cap-title">変換後 <span class="pv-cap-cfg" id="pvCfg"></span></figcaption>
+        <div class="pv-imgwrap" id="pvConvWrap"><img id="pvConv" alt="サンプルページの変換後"></div>
+      </figure>
+    </div>
+    <div class="pv-estimate" id="pvEstimate"></div>
+    <p class="pv-note" id="pvNote"></p>
+  </div>
+
+  <!-- 不要な情報を削除 -->
+  <div class="setting-row">
+    <div class="setting-label">
+      <span class="label-main"><label class="label-toggle" for="stripToggle">不要な情報を削除</label><button type="button" class="help-btn" data-help="strip" aria-label="不要な情報の削除についての説明">?</button></span>
+      <span class="toggle"><input type="checkbox" id="stripToggle" checked><span class="track"></span></span>
+    </div>
+  </div>
+
+  <!-- 発行版=編集ロック（要件§7.6・Phase 4.5。ON時は安全警告を常時表示） -->
+  <div class="setting-row">
+    <div class="setting-label">
+      <span class="label-main"><label class="label-toggle" for="lockToggle">発行版として書き出す（編集をロック）</label><button type="button" class="help-btn" data-help="lock" aria-label="発行版についての説明">?</button></span>
+      <span class="toggle"><input type="checkbox" id="lockToggle"><span class="track"></span></span>
+    </div>
+    <div class="raster-note" id="lockWarn" hidden></div>
+  </div>
 
   <div class="export-actions">
     <button type="button" id="exportBtn" class="primary-btn btn-accent" disabled>
@@ -426,6 +537,15 @@
     </div>
   </div>
 </section>
+
+<!-- ？ヘルプ用の共有ポップアップ（要件v8: 解説は押したときだけ表示）。中身はHELP定数から差し込む -->
+<dialog class="help-pop" id="helpPop" aria-labelledby="helpPopTitle">
+  <div class="help-pop-head">
+    <span class="help-pop-title" id="helpPopTitle"></span>
+    <button type="button" class="help-pop-close" id="helpPopClose" aria-label="閉じる">✕</button>
+  </div>
+  <div class="help-pop-body" id="helpPopBody"></div>
+</dialog>
 
 <!-- ページ一覧（サムネイルグリッド）。要件§4の並び順を更新し、設定パネルの下に配置 -->
 <div id="emptyHint" class="empty-hint">まだPDFが追加されていません</div>
@@ -483,52 +603,74 @@ const QUALITY_PRESETS = [
 const LIMITS = { warnPages: 20, warnBytes: 50e6, dangerPages: 100, dangerBytes: 200e6 }; // 要件§9
 const MAX_CANVAS_AREA = 16000000; // iOS SafariのCanvas面積上限対策（画像再圧縮/ページ画像化で共用）
 
-// tips確定文言（要件§7.5をそのまま使用）。{dpi}{q} は QUALITY_PRESETS から埋め込む。
+// 常時表示するインライン文言（要件v8: 用途＋安全警告4件のみ常時表示。解説本文は下のHELPへ移動）
 const TIPS = {
-  // 画質は比較表（行=画質・列=項目）に静的表示。数値は QUALITY_PRESETS から {dpi}{q} を埋め込む
-  quality: [
-    { happens: '印刷時 約{dpi}dpi・JPEG品質{q}%に圧縮。最も小さくなります',
-      sacrifices: '写真の粗さが画面でも見えることがあります',
-      use: '通常は使いません。容量制限に収まらないときの最終手段' },
-    { happens: '印刷時 約{dpi}dpi・JPEG品質{q}%に圧縮',
-      sacrifices: '写真のきめ細かさ（印刷・拡大では粗さが目立つ）',
-      use: 'LINE・メール共有、画面で読むお便り' },
-    { happens: '印刷時 約{dpi}dpi・JPEG品質{q}%に圧縮',
-      sacrifices: '拡大時の鮮明さ（ふつうに読む分には気づかない程度）',
-      use: '迷ったらこれ。配布・保管の標準' },
-    { happens: '印刷時 約{dpi}dpi・JPEG品質{q}%に圧縮。もともと粗い写真は変わりません',
-      sacrifices: 'ほぼなし（そのぶんサイズはあまり減らない）',
-      use: 'プリンタで印刷して配るお便り' },
+  // プリセットごとの「向いている用途」（chip選択時に1行表示。要件§7.5の文言を維持）
+  qualityUse: [
+    '通常は使いません。容量制限に収まらないときの最終手段',
+    'LINE・メール共有、画面で読むお便り',
+    '配布・保管の標準',
+    'プリンタで印刷して配るお便り',
   ],
-  qualityNotes: [
-    'どの画質でも、文字（テキスト）と透過イラストは劣化しません',
-    '※細かさは「実際に印刷される大きさ」が基準です。大きな用紙でも粗くなりません',
-  ],
-  qualityMinWarning: '「最小」は画面でも写真の粗さが見えることがあります。容量制限にどうしても収まらないときだけお使いください',
-  // トグルは短い1〜2行の常時表示tips（em は強調表示する要点）
-  stripInfo: {
-    text: '作成者名・日時などの隠れた情報を削除します（見た目・印刷は変わりません）。基本はONのまま、作成者情報を残したいときだけOFFに',
+  qualityCustomUse: 'カスタム設定（プリセットから微調整中）',
+  // 安全警告①〜④（要件v8で常時表示を維持。該当設定ON／低解像度のときだけ出る）
+  qualityLowWarning: '解像度が低め（最小相当）です。画面でも写真の粗さが見えることがあります。容量制限にどうしても収まらないときだけお使いください',
+  rasterWarn: '文字の検索・コピーができなくなります（ページ全体を1枚の写真に変換するため）',
+  rasterWarnLight: '解像度が低いと、画像化したページの文字がかなり読みにくくなります',
+  lockWarn: 'このツールでも再編集できなくなります。元の編集用PDFは必ず別に保管してください',
+};
+
+// 「？」ポップアップの中身（要件v8: 常時表示をやめ、押したときだけ解説を出す）。
+// 中身は定数のみ＝XSS懸念なし。<strong>で要点を強調。文言は旧tipsの確定文言を踏襲。
+const HELP = {
+  quality: {
+    title: '画像の画質について',
+    html: '<p><strong>解像度（dpi）</strong>＝きめ細かさ、<strong>JPEG品質（%）</strong>＝写真の圧縮の強さ。'
+        + 'どちらも上げるほどキレイですが、そのぶんファイルは大きくなります。</p>'
+        + '<p><strong>ふだん（画像化OFF）は、スライダーはPDFの中の写真だけに効きます。文字はいつでもくっきりのままで変わりません。</strong></p>'
+        + '<p><strong>強力圧縮ON（ページを画像化）</strong>のときは、ページ全体が写真になるので、解像度が文字の読みやすさにも効きます。</p>'
+        + '<p>4つのプリセット（最小・軽量・標準・高画質）は出発点です。選んでからスライダーで自由に微調整でき、'
+        + '下のプレビューで見え方と容量の目安を確かめながら決められます。</p>'
+        + '<ul><li>画像化OFFなら、文字（テキスト）と透過イラストは劣化しません</li>'
+        + '<li>細かさは「実際に印刷される大きさ」が基準です。大きな用紙でも粗くなりません</li></ul>',
   },
-  rasterize: {
-    pre: '各ページを1枚の写真に変換します。',
-    em: '文字の検索・コピーができなくなり',
-    post: '、拡大すると粗くなります。通常の圧縮でサイズが減らないときの最終手段です',
-    lightWarning: '画質が低い設定（最小・軽量）と併用すると、文字がかなり読みにくくなります',
+  strip: {
+    title: '不要な情報を削除',
+    html: '<p>作成者名・日時などの隠れた情報を削除します（見た目・印刷は変わりません）。'
+        + '基本はONのまま、作成者情報を残したいときだけOFFにしてください。</p>',
   },
-  // 画像化ONのときだけ表示する従属項目のtips（既定ON）
+  raster: {
+    title: '強力圧縮：ページを画像化',
+    html: '<p>各ページを1枚の写真に変換します。'
+        + '<strong>文字の検索・コピーができなくなり</strong>、拡大すると粗くなります。'
+        + '通常の圧縮でサイズが減らないときの最終手段です。</p>',
+  },
   keepLinks: {
-    text: '元々クリックできたURL・メールのリンクを、画像化後も押せるまま残します（見た目は画像のまま）。OFFにすると完全に画像だけになり、リンクは押せません',
+    title: 'URL・メールのリンクを残す',
+    html: '<p>元々クリックできたURL・メールのリンクを、画像化後も押せるまま残します（見た目は画像のまま）。'
+        + 'OFFにすると完全に画像だけになり、リンクは押せません。</p>',
   },
-  // 発行版=編集ロック（要件§7.6。正直さ重視で要点は残す）
   lock: {
-    pre: '編集・ページの入れ替えがロックされます。このツールでも再編集できなくなるので、',
-    em: '元の編集用PDFは別に保管してください',
-    post: '。※閲覧ソフト任せの約束事で技術的には解除可能（＝「確定版」という意思表示）',
+    title: '発行版として書き出す（編集をロック）',
+    html: '<p>編集・ページの入れ替えがロックされます。このツールでも再編集できなくなるので、'
+        + '<strong>元の編集用PDFは別に保管してください</strong>。'
+        + '※閲覧ソフト任せの約束事で技術的には解除可能（＝「確定版」という意思表示）です。</p>',
   },
-  footnotes: [
-    '※書き出し時には常に、編集履歴などの見えないデータを整理します',
-    '※圧縮して小さくならない画像は元のまま残します（無駄な劣化はしません）',
-  ],
+  preview: {
+    title: 'プレビューの見かた',
+    html: '<p>選んだサンプルページの<strong>原本</strong>（左）と<strong>変換後</strong>（右）を見比べられます。'
+        + 'スライダーを動かすと変換後がすぐ更新されます。</p>'
+        + '<p>「全○ページで約△MB（元の約□%）」は、<strong>この1ページを画像化したときの大きさから全体を概算</strong>した目安です。'
+        + '狙いの容量に近づける目印にしてください。</p>'
+        + '<p>※強力圧縮OFFのときは、実際の書き出しでは文字がベクター（線）のまま残るので、'
+        + '<strong>文字はプレビューよりくっきりし、容量はこの目安と同じかそれ以下</strong>になります'
+        + '（写真主体のお便りでは目安どおりに近くなります）。</p>',
+  },
+  export: {
+    title: '書き出しで常に起きること',
+    html: '<ul><li>書き出し時には常に、編集履歴などの見えないデータを整理します</li>'
+        + '<li>圧縮して小さくならない画像は元のまま残します（無駄な劣化はしません）</li></ul>',
+  },
 };
 
 /* ============================================================
@@ -564,7 +706,15 @@ let sources = [];   // { name, bytes: Uint8Array, pdfjsDoc }
 let pages   = [];   // { key, srcIdx, pageIndex, rotation }
 let keyCounter = 0;
 const thumbCache = {};
-const settings = { quality: 2, stripInfo: true, rasterize: false, keepLinks: true, lock: false }; // 要件§8＋§7.6（qualityは4段階の添字・既定=標準・keepLinks=画像化時のリンク保持/既定ON）
+// 要件§8（v8）＋§7.6。dpi/jpegQualityが書き出しに使う「実効値」。qualityは選択中プリセットの添字
+// （0..3）または null（＝スライダーで微調整したカスタム）で、chip強調・用途表示のみに使う表示用。
+// 既定=標準プリセット（dpi150/JPEG0.75）。keepLinks=画像化時のリンク保持/既定ON。
+const settings = {
+  quality: 2,
+  dpi: QUALITY_PRESETS[2].dpi,
+  jpegQuality: QUALITY_PRESETS[2].jpegQuality,
+  stripInfo: true, rasterize: false, keepLinks: true, lock: false,
+};
 let lastExport = null; // { bytes, name }
 
 const fileInput      = document.getElementById('fileInput');
@@ -574,22 +724,43 @@ const emptyHint      = document.getElementById('emptyHint');
 const statusText     = document.getElementById('statusText');
 const banner         = document.getElementById('banner');
 const pageCountEl     = document.getElementById('pageCount');
-// 設定UI
-const qualityTbody   = document.getElementById('qualityTbody');
-const qualityNote    = document.getElementById('qualityNote');
-const qualityWarn    = document.getElementById('qualityWarn');
+// 設定UI（画質: プリセットchip + 解像度/JPEG品質スライダー）
+const presetChips    = document.getElementById('presetChips');
+const dpiSlider      = document.getElementById('dpiSlider');
+const qSlider        = document.getElementById('qSlider');
+const dpiVal         = document.getElementById('dpiVal');
+const qVal           = document.getElementById('qVal');
+const dpiSub         = document.getElementById('dpiSub');         // 解像度スライダーの副ラベル（モード連動）
+const qSub           = document.getElementById('qSub');           // JPEG品質スライダーの副ラベル（モード連動）
+const qualityTextNote = document.getElementById('qualityTextNote'); // 「文字は常にくっきり」（画像化OFF時のみ）
+const qualityUse     = document.getElementById('qualityUse');
+const qualityWarn    = document.getElementById('qualityWarn');   // 安全警告①: 低解像度
+// トグル
 const stripToggle    = document.getElementById('stripToggle');
 const rasterToggle   = document.getElementById('rasterToggle');
-const tipStrip       = document.getElementById('tipStrip');
-const tipRaster      = document.getElementById('tipRaster');
-const tipRasterBox   = document.getElementById('tipRasterBox');
+const rasterWarn     = document.getElementById('rasterWarn');    // 安全警告②③: 画像化
 const linkSubRow     = document.getElementById('linkSubRow');
 const keepLinksToggle = document.getElementById('keepLinksToggle');
-const tipKeepLinks   = document.getElementById('tipKeepLinks');
 const lockToggle     = document.getElementById('lockToggle');
-const tipLock        = document.getElementById('tipLock');
-const tipLockBox     = document.getElementById('tipLockBox');
-const footnotesEl    = document.getElementById('footnotes');
+const lockWarn       = document.getElementById('lockWarn');      // 安全警告④: 発行版
+// プレビュー（原本↔変換後）
+const previewTune    = document.getElementById('previewTune');
+const sampleSel      = document.getElementById('sampleSel');
+const pvOrig         = document.getElementById('pvOrig');
+const pvConv         = document.getElementById('pvConv');
+const pvOrigWrap     = document.getElementById('pvOrigWrap');
+const pvConvWrap     = document.getElementById('pvConvWrap');
+const pvCfg          = document.getElementById('pvCfg');
+const pvEstimate     = document.getElementById('pvEstimate');
+const pvNote         = document.getElementById('pvNote');
+const pvZoomSlider   = document.getElementById('pvZoom');
+const pvZoomValEl    = document.getElementById('pvZoomVal');
+const pvFitBtn       = document.getElementById('pvFitBtn');
+// ？ポップアップ（共有<dialog>）
+const helpPop        = document.getElementById('helpPop');
+const helpPopTitle   = document.getElementById('helpPopTitle');
+const helpPopBody    = document.getElementById('helpPopBody');
+const helpPopClose   = document.getElementById('helpPopClose');
 const exportBtn      = document.getElementById('exportBtn');
 const progressWrap   = document.getElementById('progressWrap');
 const progressBar    = document.getElementById('progressBar');
@@ -746,6 +917,7 @@ function renderGrid() {
 
   pageCountEl.textContent = hasPages ? (pages.length + 'ページが出力対象') : '';
   exportBtn.disabled = !hasPages;
+  refreshPreview(); // ページ構成の変化をプレビューへ反映（表示/非表示・サンプル一覧・再描画）
 }
 
 // カード内ボタン操作（回転・削除・▲▼）はイベント委譲で処理
@@ -883,87 +1055,300 @@ function findNearestCard(x, y) {
 }
 
 /* ============================================================
-   設定UI / tips（要件§7.5。切替時は文言のDOM書換のみ・重い処理禁止）
+   設定UI（要件v8）: 画質=プリセットchip＋2スライダー、解説は「？」ポップアップ、
+   常時表示するのは安全警告4件のみ、サンプルページのライブプレビュー
    ============================================================ */
-function fillNums(s, preset) {
-  return s.replace('{dpi}', preset.dpi)
-          .replace('{q}', Math.round(preset.jpegQuality * 100));
+const DPI_MIN = 72, DPI_MAX = 400, Q_MIN = 60, Q_MAX = 95; // スライダー範囲（要件v8）
+const LOW_DPI_WARN = 90;      // これ以下で低解像度の安全警告①（最小相当）
+const RASTER_LIGHT_DPI = 150; // 画像化＋これ未満で「文字が読みにくい」追加警告③
+
+// プリセットchipを一度だけ描画（末尾に「カスタム」表示を添える）
+function renderPresetChips() {
+  presetChips.innerHTML = QUALITY_PRESETS.map((p, i) =>
+    '<button type="button" class="chip" data-preset="' + i + '">' + escapeHtml(p.label) + '</button>'
+  ).join('') + '<span class="chip-custom" id="chipCustom">カスタム</span>';
 }
 
-// 画質比較表を一度だけ描画（比較のため全段を常時表示。切替時は行ハイライトのみ更新）
-function renderQualityTable() {
-  qualityTbody.innerHTML = TIPS.quality.map((t, i) => {
-    const preset = QUALITY_PRESETS[i];
-    const sel = i === settings.quality ? ' selected' : '';
-    const checked = i === settings.quality ? ' checked' : '';
-    return '<tr class="qt-row' + sel + '" data-q="' + i + '">'
-      + '<td class="qt-pick"><label class="qt-radio">'
-        + '<input type="radio" name="quality" value="' + i + '" id="q' + i + '"' + checked + '>'
-        + '<span class="qt-name">' + escapeHtml(preset.label) + '</span></label></td>'
-      + '<td>' + escapeHtml(fillNums(t.happens, preset)) + '</td>'
-      + '<td>' + escapeHtml(t.sacrifices) + '</td>'
-      + '<td>' + escapeHtml(t.use) + '</td>'
-      + '</tr>';
-  }).join('');
-  qualityNote.innerHTML = TIPS.qualityNotes.map(t => '<div>' + escapeHtml(t) + '</div>').join('');
-  qualityWarn.textContent = TIPS.qualityMinWarning;
-}
-function highlightQualityRow() {
-  qualityTbody.querySelectorAll('.qt-row').forEach(r => {
-    r.classList.toggle('selected', +r.dataset.q === settings.quality);
-  });
+// 実効値(settings.dpi/jpegQuality)からUI全体を同期（スライダー位置・数値・chip強調・用途・警告）
+function syncQualityUI() {
+  dpiSlider.value = settings.dpi;
+  qSlider.value = Math.round(settings.jpegQuality * 100);
+  dpiVal.textContent = settings.dpi + 'dpi';
+  qVal.textContent = Math.round(settings.jpegQuality * 100) + '%';
+  // どのプリセットと完全一致するか（一致しなければ null = カスタム）
+  const pi = QUALITY_PRESETS.findIndex(p =>
+    p.dpi === settings.dpi && Math.abs(p.jpegQuality - settings.jpegQuality) < 1e-9);
+  settings.quality = pi >= 0 ? pi : null;
+  presetChips.querySelectorAll('.chip').forEach(c =>
+    c.classList.toggle('selected', +c.dataset.preset === settings.quality));
+  const custom = document.getElementById('chipCustom');
+  if (custom) custom.classList.toggle('active', settings.quality === null);
+  qualityUse.textContent = settings.quality !== null
+    ? TIPS.qualityUse[settings.quality] : TIPS.qualityCustomUse;
+  renderWarnings();
 }
 
-// トグルtips（短い常時表示。em は要点を強調。値は定数のみ＝XSS懸念なし）
-function emphHtml(t) {
-  return escapeHtml(t.pre || '') + '<strong>' + escapeHtml(t.em) + '</strong>' + escapeHtml(t.post || '');
-}
-function renderTips() {
-  qualityWarn.hidden = settings.quality !== 0;   // 「最小」選択時のみ注意を表示
-
-  tipStrip.textContent = TIPS.stripInfo.text;
-
-  let rhtml = emphHtml(TIPS.rasterize);
-  if (settings.rasterize && settings.quality <= 1) {   // 最小・軽量（dpi<150）で警告
-    rhtml += '<div class="tips-extra-warn">' + escapeHtml(TIPS.rasterize.lightWarning) + '</div>';
+// 常時表示する安全警告（要件v8: この4件のみ・該当設定/低解像度のときだけ出す）
+function renderWarnings() {
+  // スライダー副ラベルはモードで意味が変わる（要件v8補足）:
+  // 画像化OFF=埋め込み写真だけに効く（文字はベクターのまま不変）／画像化ON=ページ全体が画像＝文字にも効く
+  if (settings.rasterize) {
+    dpiSub.textContent = '文字・写真の細かさ';
+    qSub.textContent = '圧縮の強さ';
+    qualityTextNote.hidden = true;
+  } else {
+    dpiSub.textContent = '写真の細かさ';
+    qSub.textContent = '写真の圧縮';
+    qualityTextNote.textContent = '文字は常にくっきり（このモードではスライダーは写真だけに効きます）';
+    qualityTextNote.hidden = false;
   }
-  tipRaster.innerHTML = rhtml;
-  tipRasterBox.classList.toggle('warning', settings.rasterize);
-
-  linkSubRow.hidden = !settings.rasterize;   // 画像化ONのときだけ従属項目を表示
-  tipKeepLinks.textContent = TIPS.keepLinks.text;
-
-  tipLock.innerHTML = emphHtml(TIPS.lock);
-  tipLockBox.classList.toggle('warning', settings.lock);
+  // ① 低解像度（最小相当）
+  qualityWarn.textContent = TIPS.qualityLowWarning;
+  qualityWarn.hidden = settings.dpi > LOW_DPI_WARN;
+  // ②③ 強力圧縮ON時の安全警告（＋低解像度併用の追加赤字）
+  if (settings.rasterize) {
+    let html = escapeHtml(TIPS.rasterWarn);
+    if (settings.dpi < RASTER_LIGHT_DPI) {
+      html += '<div class="tips-extra-warn">' + escapeHtml(TIPS.rasterWarnLight) + '</div>';
+    }
+    rasterWarn.innerHTML = html;
+    rasterWarn.hidden = false;
+  } else {
+    rasterWarn.hidden = true;
+  }
+  linkSubRow.hidden = !settings.rasterize;   // 画像化ONのときだけ従属項目(リンク保持)を表示
+  // ④ 発行版ON時の安全警告
+  lockWarn.textContent = TIPS.lockWarn;
+  lockWarn.hidden = !settings.lock;
 }
 
-// 画質選択（ラジオ変更・行クリックの両方から呼ぶ。idempotent）
-function selectQuality(q) {
-  settings.quality = q;
-  highlightQualityRow();
-  renderTips(); // 強力圧縮×軽量の追加警告を再評価
+// プリセット選択＝出発点をセット（以降スライダーで自由に微調整＝カスタムへ）
+function applyPreset(i) {
+  settings.dpi = QUALITY_PRESETS[i].dpi;
+  settings.jpegQuality = QUALITY_PRESETS[i].jpegQuality;
+  syncQualityUI();
+  schedulePreview();
 }
-qualityTbody.addEventListener('change', (e) => {
-  if (e.target.name === 'quality') selectQuality(+e.target.value);
+presetChips.addEventListener('click', (e) => {
+  const chip = e.target.closest('.chip');
+  if (chip) applyPreset(+chip.dataset.preset);
 });
-qualityTbody.addEventListener('click', (e) => {
-  const row = e.target.closest('.qt-row');
-  if (!row) return;
-  const radio = row.querySelector('input[name="quality"]');
-  if (radio && !radio.checked) { radio.checked = true; selectQuality(+radio.value); }
+dpiSlider.addEventListener('input', () => {
+  settings.dpi = +dpiSlider.value;   // 実効値を書き出しに使う（要件v8・Q4）
+  syncQualityUI();
+  schedulePreview();
+});
+qSlider.addEventListener('input', () => {
+  settings.jpegQuality = (+qSlider.value) / 100;
+  syncQualityUI();
+  schedulePreview();
 });
 stripToggle.addEventListener('change', () => { settings.stripInfo = stripToggle.checked; });
 rasterToggle.addEventListener('change', () => {
   settings.rasterize = rasterToggle.checked;
-  renderTips(); // 警告色・軽量併用の追加警告＋従属項目(リンク保持)の表示切替を反映（文言のみ）
+  renderWarnings();
+  schedulePreview(); // 画像化ON/OFFで容量目安の意味（正直さ注記）が変わるため更新
 });
 keepLinksToggle.addEventListener('change', () => {
   settings.keepLinks = keepLinksToggle.checked; // 画像化時にリンクを再埋め込みするか
 });
 lockToggle.addEventListener('change', () => {
   settings.lock = lockToggle.checked;
-  renderTips(); // 警告色の反映のみ。qpdf-wasmの読み込みは書き出し時まで行わない
+  renderWarnings(); // 安全警告④の表示切替のみ。qpdf-wasmの読み込みは書き出し時まで行わない
 });
+
+/* ---- 「？」ポップアップ（共有<dialog>。押したときだけ解説を表示） ---- */
+function openHelp(key) {
+  const h = HELP[key];
+  if (!h) return;
+  helpPopTitle.textContent = h.title;
+  helpPopBody.innerHTML = h.html;   // 中身は定数のみ＝XSS懸念なし
+  if (typeof helpPop.showModal === 'function') helpPop.showModal();
+  else helpPop.setAttribute('open', ''); // 万一 showModal 非対応でも開ける
+}
+document.addEventListener('click', (e) => {          // 全「？」を委譲で処理
+  const btn = e.target.closest('.help-btn');
+  if (!btn) return;
+  e.preventDefault();
+  openHelp(btn.dataset.help);
+});
+helpPopClose.addEventListener('click', () => helpPop.close());
+helpPop.addEventListener('click', (e) => { if (e.target === helpPop) helpPop.close(); }); // バックドロップで閉じる
+
+/* ============================================================
+   サンプルページ・ライブプレビュー（要件v8。プロトタイプ sample/dpi_quality_tuning.html を移植）
+   - 原本(左)=選択ページを高dpi無圧縮PNGで1回描画しキャッシュ（ページ変更時のみ再描画）
+   - 変換後(右)=現在の解像度/JPEG品質で描画（スライダー操作をデバウンス・多重描画防止）
+   - 容量目安 = この1ページのバイト数 × 全ページ数 ÷ 元ファイル（お便り＝画像主体で目安が当たる）
+   ============================================================ */
+let pvSampleIdx = 0;       // 選択中サンプル（pages[]の添字）
+let pvOrigUrl = null, pvConvUrl = null;
+let pvRendering = false, pvPendingTimer = null;
+let pvPageWidthPt = 0, pvSyncing = false;   // ズーム基準の紙幅(pt)・左右スクロール同期ガード
+
+// 1ページをCanvasに描画してBlob化（本番 exportRasterized と同一計算・回転/白背景/面積クランプ）
+async function rasterizeSample(pdfjsDoc, pageIndex, extraRotation, dpi, jpegQuality, asPng) {
+  const page = await pdfjsDoc.getPage(pageIndex + 1);
+  const rotation = ((page.rotate || 0) + (extraRotation || 0)) % 360;
+  const base = page.getViewport({ scale: 1, rotation });
+  let scale = dpi / 72;
+  scale = Math.min(scale, Math.sqrt(MAX_CANVAS_AREA / (base.width * base.height)));
+  const vp = page.getViewport({ scale, rotation });
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(vp.width);
+  canvas.height = Math.round(vp.height);
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+  await page.render({ canvasContext: ctx, viewport: vp }).promise;
+  const blob = await new Promise(r =>
+    canvas.toBlob(r, asPng ? 'image/png' : 'image/jpeg', asPng ? undefined : jpegQuality));
+  canvas.width = 0; canvas.height = 0;   // 即時解放
+  return { blob, pageWidthPt: base.width };   // pageWidthPt=ズーム基準（100%＝この幅px）
+}
+
+// ページ構成が変わるたび（読込・削除・並び替え・回転）に renderGrid から呼ぶ
+function refreshPreview() {
+  const has = pages.length > 0;
+  previewTune.hidden = !has;
+  if (!has) { pvSampleIdx = 0; return; }
+  if (pvSampleIdx >= pages.length) pvSampleIdx = 0;
+  sampleSel.innerHTML = pages.map((p, i) =>
+    '<option value="' + i + '">' + (i + 1) + 'ページ目</option>').join('');
+  sampleSel.value = String(pvSampleIdx);
+  renderOriginal();   // ページ内容が変わり得るので原本も描き直す
+  schedulePreview();
+}
+sampleSel.addEventListener('change', () => {
+  pvSampleIdx = +sampleSel.value;
+  renderOriginal();
+  schedulePreview();
+});
+
+async function renderOriginal() {
+  if (!pages.length) return;
+  const p = pages[pvSampleIdx];
+  if (!p) return;
+  const src = sources[p.srcIdx];
+  pvOrigWrap.classList.add('loading');
+  try {
+    const res = await rasterizeSample(src.pdfjsDoc, p.pageIndex, p.rotation, DPI_MAX, 1, true);
+    if (pvOrigUrl) URL.revokeObjectURL(pvOrigUrl);
+    pvOrigUrl = URL.createObjectURL(res.blob);
+    pvOrig.src = pvOrigUrl;
+    pvPageWidthPt = res.pageWidthPt; applyPvZoom();   // 紙幅を確定してズーム適用（既定100%）
+  } catch (e) {
+    console.warn('原本プレビュー描画スキップ:', e);
+  } finally {
+    pvOrigWrap.classList.remove('loading');
+  }
+}
+
+function schedulePreview() {
+  if (!pages.length || previewTune.hidden) return;
+  if (pvPendingTimer) clearTimeout(pvPendingTimer);
+  pvPendingTimer = setTimeout(runConvertedPreview, 250); // デバウンス（ドラッグ中の連続描画を防ぐ）
+}
+
+async function runConvertedPreview() {
+  pvPendingTimer = null;
+  if (!pages.length || previewTune.hidden) return;
+  if (pvRendering) { pvPendingTimer = setTimeout(runConvertedPreview, 120); return; } // 描画中は後で最新値で
+  const p = pages[pvSampleIdx];
+  if (!p) return;
+  const src = sources[p.srcIdx];
+  const dpi = settings.dpi, q = settings.jpegQuality;
+  pvRendering = true;
+  pvConvWrap.classList.add('loading');
+  try {
+    const res = await rasterizeSample(src.pdfjsDoc, p.pageIndex, p.rotation, dpi, q, false);
+    if (pvConvUrl) URL.revokeObjectURL(pvConvUrl);
+    pvConvUrl = URL.createObjectURL(res.blob);
+    pvConv.src = pvConvUrl;
+    pvCfg.textContent = '（' + dpi + 'dpi・JPEG' + Math.round(q * 100) + '%）';
+    pvPageWidthPt = res.pageWidthPt; applyPvZoom();
+    updateEstimate(res.blob.size);
+  } catch (e) {
+    console.warn('変換後プレビュー描画スキップ:', e);
+    pvEstimate.textContent = 'このページはプレビューできませんでした（書き出しは可能です）';
+    pvNote.textContent = '';
+  } finally {
+    pvRendering = false;
+    pvConvWrap.classList.remove('loading');
+  }
+}
+
+// 容量の目安。元ファイル（前）と圧縮後の見込み（後）を明示的に比べる。
+// 見込み＝サンプル1ページのバイト数×全ページ数（お便り＝画像主体で目安が当たる）
+function updateEstimate(convBytes) {
+  const nPages = pages.length;
+  const originalBytes = sources.reduce((s, x) => s + x.bytes.length, 0);
+  const estTotal = convBytes * nPages;
+  const pct = originalBytes ? Math.round(estTotal / originalBytes * 100) : null;
+  const cls = (pct != null && pct <= 100) ? 'good' : 'over';
+  const pctText = pct != null ? '（<span class="' + cls + '">元の約' + pct + '%</span>）' : '';
+  pvEstimate.innerHTML =
+    '元ファイル 約 ' + escapeHtml(fmtSize(originalBytes))
+    + '　→　圧縮後の見込み 約 <span class="' + cls + '">' + escapeHtml(fmtSize(estTotal)) + '</span>' + pctText
+    + '<span class="pv-est-detail">サンプル1ページ ' + escapeHtml(fmtSize(convBytes)) + ' × 全' + nPages + 'ページ で概算</span>';
+  pvNote.textContent = settings.rasterize
+    ? '※強力圧縮ONの見え方・容量です（実際の書き出しとほぼ一致します）'
+    : '※これは「画像化したとき」の目安です。実際の書き出しでは文字がくっきり残り、容量はこれと同じかそれ以下になります';
+}
+
+/* ---- プレビューのズーム＆パン（既定100%・スライダーで拡大縮小・マウスドラッグでパン・左右同期） ---- */
+function applyPvZoom() {
+  const z = (+pvZoomSlider.value) / 100;
+  pvZoomValEl.textContent = Math.round(z * 100) + '%';
+  if (pvPageWidthPt > 0) {
+    const w = (pvPageWidthPt * z) + 'px';
+    pvOrig.style.width = w;
+    pvConv.style.width = w;
+  }
+}
+pvZoomSlider.addEventListener('input', applyPvZoom);
+pvFitBtn.addEventListener('click', () => {           // 「全体を表示」＝ペイン幅に合わせる
+  if (pvPageWidthPt <= 0) return;
+  const avail = pvOrigWrap.clientWidth - 18;         // paddingぶんを差し引く
+  const pct = Math.max(25, Math.min(400, Math.floor(avail / pvPageWidthPt * 100)));
+  pvZoomSlider.value = pct;
+  applyPvZoom();
+});
+
+// マウスのドラッグでパン（タッチはネイティブスクロールに任せる＝ページスクロールを妨げない）
+function enablePanDrag(wrap) {
+  let down = false, sx = 0, sy = 0, sl = 0, st = 0;
+  wrap.addEventListener('pointerdown', (e) => {
+    if (e.pointerType !== 'mouse') return;
+    down = true; sx = e.clientX; sy = e.clientY; sl = wrap.scrollLeft; st = wrap.scrollTop;
+    wrap.classList.add('grabbing');
+    e.preventDefault();                                       // 画像のネイティブなドラッグ開始を抑止
+    try { wrap.setPointerCapture(e.pointerId); } catch (_) {} // ペイン外まで途切れず追従＝1回で長距離パン
+  });
+  wrap.addEventListener('pointermove', (e) => {
+    if (!down) return;
+    wrap.scrollLeft = sl - (e.clientX - sx);
+    wrap.scrollTop  = st - (e.clientY - sy);
+  });
+  const end = () => { down = false; wrap.classList.remove('grabbing'); };
+  wrap.addEventListener('pointerup', end);
+  wrap.addEventListener('pointercancel', end);
+  // pointerleave では終了しない（ペイン外へ出ても setPointerCapture で追従させ、短く途切れないようにする）
+}
+enablePanDrag(pvOrigWrap);
+enablePanDrag(pvConvWrap);
+
+// 左右パンの同期（同じ場所を見比べられるように）
+function linkPvScroll(from, to) {
+  from.addEventListener('scroll', () => {
+    if (pvSyncing) return;
+    pvSyncing = true;
+    to.scrollLeft = from.scrollLeft;
+    to.scrollTop = from.scrollTop;
+    requestAnimationFrame(() => { pvSyncing = false; });
+  });
+}
+linkPvScroll(pvOrigWrap, pvConvWrap);
+linkPvScroll(pvConvWrap, pvOrigWrap);
 
 /* ============================================================
    不要情報の削除（検証済み: 方法C。参照を辿って本体を削除し trailer 参照も外す）
@@ -987,6 +1372,11 @@ function stripDocumentInfo(doc) {
    ※rasterize（強力圧縮）はPhase 3-3で別経路実装。現段階は分岐点のみ。
    ============================================================ */
 async function exportPdf(opts, onProgress) {
+  // 実効画質（v8）: プリセット添字ではなく settings.dpi/jpegQuality を書き出しに使う。
+  // recompressImages / exportRasterized はどちらも .dpi/.jpegQuality しか読まないので、
+  // この実効preset（preset相当オブジェクト）を渡すだけでスライダー微調整値が反映される。
+  const eff = { dpi: opts.dpi, jpegQuality: opts.jpegQuality };
+
   // 強力圧縮ON: 全ページを画像化する別経路（Phase 3-3）
   if (opts.rasterize) {
     const rd = await exportRasterized(opts, onProgress);
@@ -1023,8 +1413,9 @@ async function exportPdf(opts, onProgress) {
     outDoc.addPage(page);
   }
 
-  // 画像の再圧縮（Phase 3-2）。rasterize時は上で早期returnするためここは通常経路のみ
-  await recompressImages(outDoc, QUALITY_PRESETS[opts.quality], onProgress);
+  // 画像の再圧縮（Phase 3-2）。rasterize時は上で早期returnするためここは通常経路のみ。
+  // v8: プリセット添字ではなく実効値(eff)を渡す＝スライダー微調整の解像度/JPEG品質を反映
+  await recompressImages(outDoc, eff, onProgress);
   if (opts.stripInfo) stripDocumentInfo(outDoc);
   const bytes = await outDoc.save({ useObjectStreams: true }); // 構造圧縮（常時実施・要件§7.1）
   return bytes;
@@ -1059,7 +1450,7 @@ function addUriLinks(doc, page, links) {
    - opts.keepLinks時は元PDFの埋め込みリンク(URI)を同じ位置に貼り直す
    ============================================================ */
 async function exportRasterized(opts, onProgress) {
-  const preset = QUALITY_PRESETS[opts.quality];
+  const preset = { dpi: opts.dpi, jpegQuality: opts.jpegQuality }; // v8: 実効値（スライダー微調整を反映）
   const out = await PDFLib.PDFDocument.create();
   const total = pages.length;
   let done = 0;
@@ -1643,6 +2034,11 @@ resetBtn.addEventListener('click', () => {
   banner.hidden = true;
   previewGrid.innerHTML = '';
   delete previewGrid.dataset.rendered;
+  // ライブプレビューの後片付け（objectURL解放・画像クリア。表示/非表示は renderGrid→refreshPreview が処理）
+  if (pvOrigUrl) { URL.revokeObjectURL(pvOrigUrl); pvOrigUrl = null; }
+  if (pvConvUrl) { URL.revokeObjectURL(pvConvUrl); pvConvUrl = null; }
+  pvOrig.removeAttribute('src'); pvConv.removeAttribute('src');
+  pvEstimate.textContent = ''; pvNote.textContent = ''; pvCfg.textContent = '';
   updateStatus();
   renderGrid();
 });
@@ -1655,10 +2051,9 @@ function escapeHtml(s) {
 }
 function escapeAttr(s) { return escapeHtml(s); }
 
-// 初期描画
-footnotesEl.innerHTML = TIPS.footnotes.map(f => '<div>' + escapeHtml(f) + '</div>').join('');
-renderQualityTable();
-renderTips();
+// 初期描画（要件v8: 画質はchip＋スライダー。tips常時表示は廃止し「？」ポップアップと安全警告に集約）
+renderPresetChips();
+syncQualityUI();
 renderGrid();
 updateStatus();
 </script>
