@@ -1,0 +1,1467 @@
+'use strict';
+
+/* ============================================================
+   定数（数値の一元管理。tips文言にもここから埋め込む。要件§7.1・§12）
+   ============================================================ */
+const QUALITY_PRESETS = [
+  { key: 'minimum',  label: '最小',   dpi: 72,  jpegQuality: 0.60 }, // 通常使わない最終手段
+  { key: 'light',    label: '軽量',   dpi: 100, jpegQuality: 0.70 },
+  { key: 'standard', label: '標準',   dpi: 150, jpegQuality: 0.75 }, // 既定
+  { key: 'high',     label: '高画質', dpi: 300, jpegQuality: 0.85 },
+];
+const LIMITS = { warnPages: 20, warnBytes: 50e6, dangerPages: 100, dangerBytes: 200e6 }; // 要件§9
+const MAX_CANVAS_AREA = 16000000; // iOS SafariのCanvas面積上限対策（画像再圧縮/ページ画像化で共用）
+
+// 常時表示するインライン文言（要件v8: 用途＋安全警告4件のみ常時表示。解説本文は下のHELPへ移動）
+const TIPS = {
+  // プリセットごとの「向いている用途」（chip選択時に1行表示。要件§7.5の文言を維持）
+  qualityUse: [
+    '通常は使いません。容量制限に収まらないときの最終手段',
+    'LINE・メール共有、画面で読むお便り',
+    '配布・保管の標準',
+    'プリンタで印刷して配るお便り',
+  ],
+  qualityCustomUse: 'カスタム設定（プリセットから微調整中）',
+  // 安全警告①〜④（要件v8で常時表示を維持。該当設定ON／低解像度のときだけ出る）
+  qualityLowWarning: '解像度が低め（最小相当）です。画面でも写真の粗さが見えることがあります。容量制限にどうしても収まらないときだけお使いください',
+  rasterWarn: '文字の検索・コピーができなくなります（ページ全体を1枚の写真に変換するため）',
+  rasterWarnLight: '解像度が低いと、画像化したページの文字がかなり読みにくくなります',
+  lockWarn: 'このツールでも再編集できなくなります。元の編集用PDFは必ず別に保管してください',
+};
+
+// 「？」ポップアップの中身（要件v8: 常時表示をやめ、押したときだけ解説を出す）。
+// 中身は定数のみ＝XSS懸念なし。<strong>で要点を強調。文言は旧tipsの確定文言を踏襲。
+const HELP = {
+  quality: {
+    title: '画像の画質について',
+    html: '<p><strong>解像度（dpi）</strong>＝きめ細かさ、<strong>JPEG品質（%）</strong>＝写真の圧縮の強さ。'
+        + 'どちらも上げるほどキレイですが、そのぶんファイルは大きくなります。</p>'
+        + '<p><strong>ふだん（画像化OFF）は、スライダーはPDFの中の写真だけに効きます。文字はいつでもくっきりのままで変わりません。</strong></p>'
+        + '<p><strong>強力圧縮ON（ページを画像化）</strong>のときは、ページ全体が写真になるので、解像度が文字の読みやすさにも効きます。</p>'
+        + '<p>4つのプリセット（最小・軽量・標準・高画質）は出発点です。選んでからスライダーで自由に微調整でき、'
+        + '下のプレビューで見え方と容量の目安を確かめながら決められます。</p>'
+        + '<ul><li>画像化OFFなら、文字（テキスト）と透過イラストは劣化しません</li>'
+        + '<li>細かさは「実際に印刷される大きさ」が基準です。大きな用紙でも粗くなりません</li></ul>',
+  },
+  strip: {
+    title: '不要な情報を削除',
+    html: '<p>作成者名・日時などの隠れた情報を削除します（見た目・印刷は変わりません）。'
+        + '基本はONのまま、作成者情報を残したいときだけOFFにしてください。</p>',
+  },
+  raster: {
+    title: '強力圧縮：ページを画像化',
+    html: '<p>各ページを1枚の写真に変換します。'
+        + '<strong>文字の検索・コピーができなくなり</strong>、拡大すると粗くなります。'
+        + '通常の圧縮でサイズが減らないときの最終手段です。</p>',
+  },
+  keepLinks: {
+    title: 'URL・メールのリンクを残す',
+    html: '<p>元々クリックできたURL・メールのリンクを、画像化後も押せるまま残します（見た目は画像のまま）。'
+        + 'OFFにすると完全に画像だけになり、リンクは押せません。</p>',
+  },
+  lock: {
+    title: '発行版として書き出す（編集をロック）',
+    html: '<p>編集・ページの入れ替えがロックされます。このツールでも再編集できなくなるので、'
+        + '<strong>元の編集用PDFは別に保管してください</strong>。'
+        + '※閲覧ソフト任せの約束事で技術的には解除可能（＝「確定版」という意思表示）です。</p>',
+  },
+  preview: {
+    title: 'プレビューの見かた',
+    html: '<p>選んだサンプルページの<strong>原本</strong>（左）と<strong>変換後</strong>（右）を見比べられます。'
+        + 'スライダーを動かすと変換後がすぐ更新されます。</p>'
+        + '<p>「全○ページで約△MB（元の約□%）」は、<strong>この1ページを画像化したときの大きさから全体を概算</strong>した目安です。'
+        + '狙いの容量に近づける目印にしてください。</p>'
+        + '<p>※強力圧縮OFFのときは、実際の書き出しでは文字がベクター（線）のまま残るので、'
+        + '<strong>文字はプレビューよりくっきりし、容量はこの目安と同じかそれ以下</strong>になります'
+        + '（写真主体のお便りでは目安どおりに近くなります）。</p>',
+  },
+  export: {
+    title: '書き出しで常に起きること',
+    html: '<ul><li>書き出し時には常に、編集履歴などの見えないデータを整理します</li>'
+        + '<li>圧縮して小さくならない画像は元のまま残します（無駄な劣化はしません）</li></ul>',
+  },
+};
+
+/* ============================================================
+   アイコン（インラインSVG。外部フォント依存を無くす）
+   stroke に currentColor を使い、文字色を継承する
+   ============================================================ */
+const ICONS = {
+  upload: '<path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/><path d="M7 9l5-5 5 5"/><path d="M12 4v12"/>',
+  download: '<path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/><path d="M7 11l5 5 5-5"/><path d="M12 4v12"/>',
+  reset: '<path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/>',
+  handle: '<circle cx="9" cy="6" r="1.4"/><circle cx="15" cy="6" r="1.4"/><circle cx="9" cy="12" r="1.4"/><circle cx="15" cy="12" r="1.4"/><circle cx="9" cy="18" r="1.4"/><circle cx="15" cy="18" r="1.4"/>',
+  rotate: '<polyline points="21 4 21 10 15 10"/><path d="M20.4 14a9 9 0 1 1-2-9.3L21 7"/>',
+  trash: '<polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/>',
+  up: '<polyline points="6 15 12 9 18 15"/>',
+  down: '<polyline points="6 9 12 15 18 9"/>',
+};
+function svgIcon(name) {
+  const fill = ICONS[name].includes('<circle') && name === 'handle';
+  return '<svg viewBox="0 0 24 24" fill="' + (fill ? 'currentColor' : 'none')
+    + '" stroke="' + (fill ? 'none' : 'currentColor')
+    + '" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+    + ICONS[name] + '</svg>';
+}
+// data-ico を持つ静的要素にアイコンを流し込む
+document.querySelectorAll('.ico[data-ico]').forEach(el => {
+  el.innerHTML = svgIcon(el.dataset.ico);
+});
+
+/* ============================================================
+   状態
+   ============================================================ */
+let sources = [];   // { name, bytes: Uint8Array, pdfjsDoc }
+let pages   = [];   // { key, srcIdx, pageIndex, rotation }
+let keyCounter = 0;
+const thumbCache = {};
+// 要件§8（v8）＋§7.6。dpi/jpegQualityが書き出しに使う「実効値」。qualityは選択中プリセットの添字
+// （0..3）または null（＝スライダーで微調整したカスタム）で、chip強調・用途表示のみに使う表示用。
+// 既定=標準プリセット（dpi150/JPEG0.75）。keepLinks=画像化時のリンク保持/既定ON。
+const settings = {
+  quality: 2,
+  dpi: QUALITY_PRESETS[2].dpi,
+  jpegQuality: QUALITY_PRESETS[2].jpegQuality,
+  stripInfo: true, rasterize: false, keepLinks: true, lock: false,
+};
+let lastExport = null; // { bytes, name }
+
+const fileInput      = document.getElementById('fileInput');
+const resetBtn       = document.getElementById('resetBtn');
+const grid           = document.getElementById('grid');
+const emptyHint      = document.getElementById('emptyHint');
+const statusText     = document.getElementById('statusText');
+const banner         = document.getElementById('banner');
+const pageCountEl     = document.getElementById('pageCount');
+// 設定UI（画質: プリセットchip + 解像度/JPEG品質スライダー）
+const presetChips    = document.getElementById('presetChips');
+const dpiSlider      = document.getElementById('dpiSlider');
+const qSlider        = document.getElementById('qSlider');
+const dpiVal         = document.getElementById('dpiVal');
+const qVal           = document.getElementById('qVal');
+const dpiSub         = document.getElementById('dpiSub');         // 解像度スライダーの副ラベル（モード連動）
+const qSub           = document.getElementById('qSub');           // JPEG品質スライダーの副ラベル（モード連動）
+const qualityTextNote = document.getElementById('qualityTextNote'); // 「文字は常にくっきり」（画像化OFF時のみ）
+const qualityUse     = document.getElementById('qualityUse');
+const qualityWarn    = document.getElementById('qualityWarn');   // 安全警告①: 低解像度
+// トグル
+const stripToggle    = document.getElementById('stripToggle');
+const rasterToggle   = document.getElementById('rasterToggle');
+const rasterWarn     = document.getElementById('rasterWarn');    // 安全警告②③: 画像化
+const linkSubRow     = document.getElementById('linkSubRow');
+const keepLinksToggle = document.getElementById('keepLinksToggle');
+const lockToggle     = document.getElementById('lockToggle');
+const lockWarn       = document.getElementById('lockWarn');      // 安全警告④: 発行版
+// プレビュー（原本↔変換後）
+const previewTune    = document.getElementById('previewTune');
+const sampleSel      = document.getElementById('sampleSel');
+const pvOrig         = document.getElementById('pvOrig');
+const pvConv         = document.getElementById('pvConv');
+const pvOrigWrap     = document.getElementById('pvOrigWrap');
+const pvConvWrap     = document.getElementById('pvConvWrap');
+const pvCfg          = document.getElementById('pvCfg');
+const pvEstimate     = document.getElementById('pvEstimate');
+const pvNote         = document.getElementById('pvNote');
+const pvZoomSlider   = document.getElementById('pvZoom');
+const pvZoomValEl    = document.getElementById('pvZoomVal');
+const pvFitBtn       = document.getElementById('pvFitBtn');
+// ？ポップアップ（共有<dialog>）
+const helpPop        = document.getElementById('helpPop');
+const helpPopTitle   = document.getElementById('helpPopTitle');
+const helpPopBody    = document.getElementById('helpPopBody');
+const helpPopClose   = document.getElementById('helpPopClose');
+const exportBtn      = document.getElementById('exportBtn');
+const progressWrap   = document.getElementById('progressWrap');
+const progressBar    = document.getElementById('progressBar');
+const progressText   = document.getElementById('progressText');
+// 結果UI
+const results        = document.getElementById('results');
+const resultSize     = document.getElementById('resultSize');
+const resultReduce   = document.getElementById('resultReduce');
+const rasterNote     = document.getElementById('rasterNote');
+const lockNote       = document.getElementById('lockNote');
+const filenameInput  = document.getElementById('filenameInput');
+const downloadFinalBtn = document.getElementById('downloadFinalBtn');
+const previewToggle  = document.getElementById('previewToggle');
+const previewGrid    = document.getElementById('previewGrid');
+
+/* ============================================================
+   読み込み（プロトタイプ流用: pdf.js には必ず bytes.slice() を渡す）
+   ============================================================ */
+fileInput.addEventListener('change', async (e) => {
+  const files = Array.from(e.target.files);
+  if (!files.length) return;
+  invalidateExport();
+  statusText.textContent = '読み込み中…';
+  const skipMsgs = []; // スキップ理由は updateStatus() に上書きされないよう最後にまとめて表示（要件§9の「明示」）
+  for (const file of files) {
+    // PDF以外は弾く（要件§9）
+    if (!/\.pdf$/i.test(file.name) && file.type !== 'application/pdf') {
+      skipMsgs.push('「' + file.name + '」はPDFではないため読み込みませんでした');
+      continue;
+    }
+    try {
+      const buf = await file.arrayBuffer();
+      const bytes = new Uint8Array(buf);
+      const srcIdx = sources.length;
+      // detached ArrayBuffer 対策: pdf.js には複製を渡す（要件§12）
+      const pdfjsDoc = await pdfjsLib.getDocument({ data: bytes.slice() }).promise;
+      // 編集ロック済みPDF（本ツールの発行版を含む・オーナーパスワードのみの暗号化）は
+      // pdf.jsでは開けてしまうが、書き出し時のpdf-lib読込で必ず失敗する。
+      // 権限情報の有無で先に検出し、このファイルだけスキップする（要件§9・§7.6）
+      const perms = await pdfjsDoc.getPermissions();
+      if (perms !== null) {
+        pdfjsDoc.destroy();
+        skipMsgs.push('「' + file.name + '」は編集がロックされたPDF（発行版やパスワード保護）のため追加できません。元の編集用PDFをお使いください');
+        continue;
+      }
+      sources.push({ name: file.name, bytes, pdfjsDoc });
+      for (let i = 0; i < pdfjsDoc.numPages; i++) {
+        const key = 'p' + (keyCounter++);
+        pages.push({ key, srcIdx, pageIndex: i, rotation: 0 });
+        renderThumb(key, srcIdx, i);
+      }
+    } catch (err) {
+      console.error('読み込み失敗:', file.name, err);
+      skipMsgs.push('「' + file.name + '」を読み込めませんでした（破損またはパスワード保護の可能性）');
+    }
+  }
+  fileInput.value = '';
+  updateStatus();
+  renderGrid();
+  checkLimits();
+  if (skipMsgs.length) statusText.textContent = skipMsgs.join(' ／ ');
+});
+
+async function renderThumb(key, srcIdx, pageIndex) {
+  try {
+    thumbCache[key] = await renderPdfThumb(sources[srcIdx].pdfjsDoc, pageIndex, 0.4);
+    renderGrid();
+  } catch (err) {
+    console.warn('サムネイル生成失敗:', key, err);
+  }
+}
+
+// 任意の pdf.js ドキュメントから1ページのサムネイルURLを生成（グリッド・書き出し後プレビューで共用）
+async function renderPdfThumb(pdfjsDoc, pageIndex, scale) {
+  const page = await pdfjsDoc.getPage(pageIndex + 1);
+  const viewport = page.getViewport({ scale: scale || 0.4 });
+  const canvas = document.createElement('canvas');
+  canvas.width = viewport.width;
+  canvas.height = viewport.height;
+  await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+  const url = canvas.toDataURL();
+  canvas.width = 0; canvas.height = 0;
+  return url;
+}
+
+function updateStatus() {
+  if (!sources.length) {
+    statusText.textContent = 'ファイルを選択してください（複数選択で結合できます）';
+  } else {
+    statusText.textContent = sources.length + '個のファイル / 合計' + pages.length + 'ページ';
+  }
+  resetBtn.disabled = sources.length === 0;
+}
+
+// 上限超過バナー（要件§9）。ボタンは無効化しない
+function checkLimits() {
+  const totalPages = pages.length;
+  const totalBytes = sources.reduce((s, x) => s + x.bytes.length, 0);
+  if (totalPages > LIMITS.dangerPages || totalBytes > LIMITS.dangerBytes) {
+    banner.className = 'banner danger';
+    banner.textContent = '推奨上限を超えています。特にスマートフォンでは処理に失敗する可能性があります';
+    banner.hidden = false;
+  } else if (totalPages > LIMITS.warnPages || totalBytes > LIMITS.warnBytes) {
+    banner.className = 'banner warn';
+    banner.textContent = 'ページ数が多めです。処理に時間がかかる場合があります';
+    banner.hidden = false;
+  } else {
+    banner.hidden = true;
+  }
+}
+
+/* ============================================================
+   グリッド描画（ドラッグ中は呼ばない。2.1 の要点）
+   ============================================================ */
+function renderGrid() {
+  grid.innerHTML = '';
+  const hasPages = pages.length > 0;
+  grid.hidden = !hasPages;
+  emptyHint.hidden = hasPages;
+
+  pages.forEach((p, order) => {
+    const card = document.createElement('div');
+    card.className = 'page-card';
+    card.dataset.key = p.key;
+    const fname = sources[p.srcIdx].name;
+    const thumb = thumbCache[p.key];
+    const isFirst = order === 0;
+    const isLast = order === pages.length - 1;
+
+    card.innerHTML =
+      '<div class="card-head">' +
+        '<span class="fname" title="' + escapeAttr(fname) + '">' + escapeHtml(fname) + '</span>' +
+        '<span class="drag-handle" data-role="handle" role="button" tabindex="0" aria-label="ドラッグして並び替え">' + svgIcon('handle') + '</span>' +
+      '</div>' +
+      '<div class="thumb-wrap">' +
+        (thumb
+          ? '<img src="' + thumb + '" alt="" style="transform:rotate(' + p.rotation + 'deg);">'
+          : '<div class="thumb-placeholder"></div>') +
+        '<span class="page-badge">' + (order + 1) + '</span>' +
+      '</div>' +
+      '<div class="card-foot">' +
+        '<div class="btn-group">' +
+          '<button type="button" class="icon-btn" data-action="up" data-key="' + p.key + '" aria-label="前に移動"' + (isFirst ? ' disabled' : '') + '>' + svgIcon('up') + '</button>' +
+          '<button type="button" class="icon-btn" data-action="down" data-key="' + p.key + '" aria-label="後に移動"' + (isLast ? ' disabled' : '') + '>' + svgIcon('down') + '</button>' +
+        '</div>' +
+        '<div class="btn-group">' +
+          '<button type="button" class="icon-btn" data-action="rotate" data-key="' + p.key + '" aria-label="90度回転">' + svgIcon('rotate') + '</button>' +
+          '<button type="button" class="icon-btn" data-action="delete" data-key="' + p.key + '" aria-label="このページを削除">' + svgIcon('trash') + '</button>' +
+        '</div>' +
+      '</div>';
+
+    grid.appendChild(card);
+  });
+
+  pageCountEl.textContent = hasPages ? (pages.length + 'ページが出力対象') : '';
+  exportBtn.disabled = !hasPages;
+  refreshPreview(); // ページ構成の変化をプレビューへ反映（表示/非表示・サンプル一覧・再描画）
+}
+
+// カード内ボタン操作（回転・削除・▲▼）はイベント委譲で処理
+grid.addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-action]');
+  if (!btn) return;
+  const key = btn.dataset.key;
+  const action = btn.dataset.action;
+  if (action === 'rotate') {
+    const p = pages.find(x => x.key === key);
+    if (p) { p.rotation = (p.rotation + 90) % 360; invalidateExport(); renderGrid(); }
+  } else if (action === 'delete') {
+    pages = pages.filter(x => x.key !== key);
+    invalidateExport(); updateStatus(); renderGrid(); checkLimits();
+  } else if (action === 'up') {
+    movePage(key, -1);
+  } else if (action === 'down') {
+    movePage(key, +1);
+  }
+});
+
+function movePage(key, dir) {
+  const i = pages.findIndex(p => p.key === key);
+  const j = i + dir;
+  if (i === -1 || j < 0 || j >= pages.length) return;
+  [pages[i], pages[j]] = [pages[j], pages[i]];
+  invalidateExport();
+  renderGrid();
+}
+
+/* ============================================================
+   Pointer Events による並び替え（要件§6・計画書2章）
+   - ハンドル起点のみ。touch-action:none でスクロール競合を防ぐ
+   - ドラッグ中は renderGrid() せず insertBefore のみ
+   - pointerup で DOM 順を読み取り pages に一括コミット
+   ============================================================ */
+const DRAG_THRESHOLD = 5; // px。これ未満はドラッグ扱いにしない（クリック誤爆防止）
+let drag = null;
+
+grid.addEventListener('pointerdown', (e) => {
+  const handle = e.target.closest('[data-role="handle"]');
+  if (!handle) return;
+  if (e.button != null && e.button !== 0) return; // 左ボタン/タッチのみ
+  const card = handle.closest('.page-card');
+  if (!card) return;
+  e.preventDefault();
+
+  const rect = card.getBoundingClientRect();
+  drag = {
+    pointerId: e.pointerId,
+    handle, card,
+    startX: e.clientX, startY: e.clientY,
+    offsetX: e.clientX - rect.left,
+    offsetY: e.clientY - rect.top,
+    width: rect.width,
+    ghost: null,
+    moved: false,
+  };
+  try { handle.setPointerCapture(e.pointerId); } catch (_) {}
+});
+
+window.addEventListener('pointermove', (e) => {
+  if (!drag || e.pointerId !== drag.pointerId) return;
+  const dx = e.clientX - drag.startX;
+  const dy = e.clientY - drag.startY;
+
+  if (!drag.moved) {
+    if (Math.hypot(dx, dy) < DRAG_THRESHOLD) return;
+    beginGhost();
+  }
+
+  // ゴーストを指の位置へ
+  drag.ghost.style.left = (e.clientX - drag.offsetX) + 'px';
+  drag.ghost.style.top  = (e.clientY - drag.offsetY) + 'px';
+
+  // 最寄りのカード中心を求め、その左右どちらに入れるか決める（gap上でも途切れない）
+  const target = findNearestCard(e.clientX, e.clientY);
+  if (target && target !== drag.card) {
+    const r = target.getBoundingClientRect();
+    const before = e.clientX < r.left + r.width / 2;
+    if (before) {
+      if (target.previousElementSibling !== drag.card) grid.insertBefore(drag.card, target);
+    } else {
+      if (target.nextElementSibling !== drag.card) grid.insertBefore(drag.card, target.nextElementSibling);
+    }
+  }
+});
+
+function endDrag(e) {
+  if (!drag || e.pointerId !== drag.pointerId) return;
+  try { drag.handle.releasePointerCapture(e.pointerId); } catch (_) {}
+
+  if (drag.moved) {
+    // DOM 順を読み取り pages を確定
+    const order = Array.from(grid.querySelectorAll('.page-card')).map(c => c.dataset.key);
+    const map = new Map(pages.map(p => [p.key, p]));
+    pages = order.map(k => map.get(k)).filter(Boolean);
+    if (drag.ghost) drag.ghost.remove();
+    drag.card.classList.remove('dragging');
+    drag = null;
+    invalidateExport();
+    renderGrid(); // 番号・▲▼のdisabled更新
+  } else {
+    drag = null;
+  }
+}
+window.addEventListener('pointerup', endDrag);
+window.addEventListener('pointercancel', endDrag);
+
+function beginGhost() {
+  drag.moved = true;
+  drag.card.classList.add('dragging');
+  const ghost = drag.card.cloneNode(true);
+  ghost.classList.remove('page-card', 'dragging');
+  ghost.classList.add('drag-ghost');
+  ghost.style.width = drag.width + 'px';
+  ghost.style.left = (drag.startX - drag.offsetX) + 'px';
+  ghost.style.top  = (drag.startY - drag.offsetY) + 'px';
+  document.body.appendChild(ghost);
+  drag.ghost = ghost;
+}
+
+function findNearestCard(x, y) {
+  const cards = grid.querySelectorAll('.page-card');
+  let best = null, bestDist = Infinity;
+  for (const c of cards) {
+    if (c === drag.card) continue;
+    const r = c.getBoundingClientRect();
+    const cx = r.left + r.width / 2;
+    const cy = r.top + r.height / 2;
+    const d = Math.hypot(x - cx, y - cy);
+    if (d < bestDist) { bestDist = d; best = c; }
+  }
+  return best;
+}
+
+/* ============================================================
+   設定UI（要件v8）: 画質=プリセットchip＋2スライダー、解説は「？」ポップアップ、
+   常時表示するのは安全警告4件のみ、サンプルページのライブプレビュー
+   ============================================================ */
+const DPI_MIN = 72, DPI_MAX = 400, Q_MIN = 60, Q_MAX = 95; // スライダー範囲（要件v8）
+const LOW_DPI_WARN = 90;      // これ以下で低解像度の安全警告①（最小相当）
+const RASTER_LIGHT_DPI = 150; // 画像化＋これ未満で「文字が読みにくい」追加警告③
+
+// プリセットchipを一度だけ描画（末尾に「カスタム」表示を添える）
+function renderPresetChips() {
+  presetChips.innerHTML = QUALITY_PRESETS.map((p, i) =>
+    '<button type="button" class="chip" data-preset="' + i + '">' + escapeHtml(p.label) + '</button>'
+  ).join('') + '<span class="chip-custom" id="chipCustom">カスタム</span>';
+}
+
+// 実効値(settings.dpi/jpegQuality)からUI全体を同期（スライダー位置・数値・chip強調・用途・警告）
+function syncQualityUI() {
+  dpiSlider.value = settings.dpi;
+  qSlider.value = Math.round(settings.jpegQuality * 100);
+  dpiVal.textContent = settings.dpi + 'dpi';
+  qVal.textContent = Math.round(settings.jpegQuality * 100) + '%';
+  // どのプリセットと完全一致するか（一致しなければ null = カスタム）
+  const pi = QUALITY_PRESETS.findIndex(p =>
+    p.dpi === settings.dpi && Math.abs(p.jpegQuality - settings.jpegQuality) < 1e-9);
+  settings.quality = pi >= 0 ? pi : null;
+  presetChips.querySelectorAll('.chip').forEach(c =>
+    c.classList.toggle('selected', +c.dataset.preset === settings.quality));
+  const custom = document.getElementById('chipCustom');
+  if (custom) custom.classList.toggle('active', settings.quality === null);
+  qualityUse.textContent = settings.quality !== null
+    ? TIPS.qualityUse[settings.quality] : TIPS.qualityCustomUse;
+  renderWarnings();
+}
+
+// 常時表示する安全警告（要件v8: この4件のみ・該当設定/低解像度のときだけ出す）
+function renderWarnings() {
+  // スライダー副ラベルはモードで意味が変わる（要件v8補足）:
+  // 画像化OFF=埋め込み写真だけに効く（文字はベクターのまま不変）／画像化ON=ページ全体が画像＝文字にも効く
+  if (settings.rasterize) {
+    dpiSub.textContent = '文字・写真の細かさ';
+    qSub.textContent = '圧縮の強さ';
+    qualityTextNote.hidden = true;
+  } else {
+    dpiSub.textContent = '写真の細かさ';
+    qSub.textContent = '写真の圧縮';
+    qualityTextNote.textContent = '文字は常にくっきり（このモードではスライダーは写真だけに効きます）';
+    qualityTextNote.hidden = false;
+  }
+  // ① 低解像度（最小相当）
+  qualityWarn.textContent = TIPS.qualityLowWarning;
+  qualityWarn.hidden = settings.dpi > LOW_DPI_WARN;
+  // ②③ 強力圧縮ON時の安全警告（＋低解像度併用の追加赤字）
+  if (settings.rasterize) {
+    let html = escapeHtml(TIPS.rasterWarn);
+    if (settings.dpi < RASTER_LIGHT_DPI) {
+      html += '<div class="tips-extra-warn">' + escapeHtml(TIPS.rasterWarnLight) + '</div>';
+    }
+    rasterWarn.innerHTML = html;
+    rasterWarn.hidden = false;
+  } else {
+    rasterWarn.hidden = true;
+  }
+  linkSubRow.hidden = !settings.rasterize;   // 画像化ONのときだけ従属項目(リンク保持)を表示
+  // ④ 発行版ON時の安全警告
+  lockWarn.textContent = TIPS.lockWarn;
+  lockWarn.hidden = !settings.lock;
+}
+
+// プリセット選択＝出発点をセット（以降スライダーで自由に微調整＝カスタムへ）
+function applyPreset(i) {
+  settings.dpi = QUALITY_PRESETS[i].dpi;
+  settings.jpegQuality = QUALITY_PRESETS[i].jpegQuality;
+  syncQualityUI();
+  schedulePreview();
+}
+presetChips.addEventListener('click', (e) => {
+  const chip = e.target.closest('.chip');
+  if (chip) applyPreset(+chip.dataset.preset);
+});
+dpiSlider.addEventListener('input', () => {
+  settings.dpi = +dpiSlider.value;   // 実効値を書き出しに使う（要件v8・Q4）
+  syncQualityUI();
+  schedulePreview();
+});
+qSlider.addEventListener('input', () => {
+  settings.jpegQuality = (+qSlider.value) / 100;
+  syncQualityUI();
+  schedulePreview();
+});
+stripToggle.addEventListener('change', () => { settings.stripInfo = stripToggle.checked; });
+rasterToggle.addEventListener('change', () => {
+  settings.rasterize = rasterToggle.checked;
+  renderWarnings();
+  schedulePreview(); // 画像化ON/OFFで容量目安の意味（正直さ注記）が変わるため更新
+});
+keepLinksToggle.addEventListener('change', () => {
+  settings.keepLinks = keepLinksToggle.checked; // 画像化時にリンクを再埋め込みするか
+});
+lockToggle.addEventListener('change', () => {
+  settings.lock = lockToggle.checked;
+  renderWarnings(); // 安全警告④の表示切替のみ。qpdf-wasmの読み込みは書き出し時まで行わない
+});
+
+/* ---- 「？」ポップアップ（共有<dialog>。押したときだけ解説を表示） ---- */
+function openHelp(key) {
+  const h = HELP[key];
+  if (!h) return;
+  helpPopTitle.textContent = h.title;
+  helpPopBody.innerHTML = h.html;   // 中身は定数のみ＝XSS懸念なし
+  if (typeof helpPop.showModal === 'function') helpPop.showModal();
+  else helpPop.setAttribute('open', ''); // 万一 showModal 非対応でも開ける
+}
+document.addEventListener('click', (e) => {          // 全「？」を委譲で処理
+  const btn = e.target.closest('.help-btn');
+  if (!btn) return;
+  e.preventDefault();
+  openHelp(btn.dataset.help);
+});
+helpPopClose.addEventListener('click', () => helpPop.close());
+helpPop.addEventListener('click', (e) => { if (e.target === helpPop) helpPop.close(); }); // バックドロップで閉じる
+
+/* ============================================================
+   サンプルページ・ライブプレビュー（要件v8。プロトタイプ sample/dpi_quality_tuning.html を移植）
+   - 原本(左)=選択ページを高dpi無圧縮PNGで1回描画しキャッシュ（ページ変更時のみ再描画）
+   - 変換後(右)=現在の解像度/JPEG品質で描画（スライダー操作をデバウンス・多重描画防止）
+   - 容量目安 = この1ページのバイト数 × 全ページ数 ÷ 元ファイル（お便り＝画像主体で目安が当たる）
+   ============================================================ */
+let pvSampleIdx = 0;       // 選択中サンプル（pages[]の添字）
+let pvOrigUrl = null, pvConvUrl = null;
+let pvRendering = false, pvPendingTimer = null;
+let pvPageWidthPt = 0, pvSyncing = false;   // ズーム基準の紙幅(pt)・左右スクロール同期ガード
+
+// 1ページをCanvasに描画してBlob化（本番 exportRasterized と同一計算・回転/白背景/面積クランプ）
+async function rasterizeSample(pdfjsDoc, pageIndex, extraRotation, dpi, jpegQuality, asPng) {
+  const page = await pdfjsDoc.getPage(pageIndex + 1);
+  const rotation = ((page.rotate || 0) + (extraRotation || 0)) % 360;
+  const base = page.getViewport({ scale: 1, rotation });
+  let scale = dpi / 72;
+  scale = Math.min(scale, Math.sqrt(MAX_CANVAS_AREA / (base.width * base.height)));
+  const vp = page.getViewport({ scale, rotation });
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(vp.width);
+  canvas.height = Math.round(vp.height);
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+  await page.render({ canvasContext: ctx, viewport: vp }).promise;
+  const blob = await new Promise(r =>
+    canvas.toBlob(r, asPng ? 'image/png' : 'image/jpeg', asPng ? undefined : jpegQuality));
+  canvas.width = 0; canvas.height = 0;   // 即時解放
+  return { blob, pageWidthPt: base.width };   // pageWidthPt=ズーム基準（100%＝この幅px）
+}
+
+// ページ構成が変わるたび（読込・削除・並び替え・回転）に renderGrid から呼ぶ
+function refreshPreview() {
+  const has = pages.length > 0;
+  previewTune.hidden = !has;
+  if (!has) { pvSampleIdx = 0; return; }
+  if (pvSampleIdx >= pages.length) pvSampleIdx = 0;
+  sampleSel.innerHTML = pages.map((p, i) =>
+    '<option value="' + i + '">' + (i + 1) + 'ページ目</option>').join('');
+  sampleSel.value = String(pvSampleIdx);
+  renderOriginal();   // ページ内容が変わり得るので原本も描き直す
+  schedulePreview();
+}
+sampleSel.addEventListener('change', () => {
+  pvSampleIdx = +sampleSel.value;
+  renderOriginal();
+  schedulePreview();
+});
+
+async function renderOriginal() {
+  if (!pages.length) return;
+  const p = pages[pvSampleIdx];
+  if (!p) return;
+  const src = sources[p.srcIdx];
+  pvOrigWrap.classList.add('loading');
+  try {
+    const res = await rasterizeSample(src.pdfjsDoc, p.pageIndex, p.rotation, DPI_MAX, 1, true);
+    if (pvOrigUrl) URL.revokeObjectURL(pvOrigUrl);
+    pvOrigUrl = URL.createObjectURL(res.blob);
+    pvOrig.src = pvOrigUrl;
+    pvPageWidthPt = res.pageWidthPt; applyPvZoom();   // 紙幅を確定してズーム適用（既定100%）
+  } catch (e) {
+    console.warn('原本プレビュー描画スキップ:', e);
+  } finally {
+    pvOrigWrap.classList.remove('loading');
+  }
+}
+
+function schedulePreview() {
+  if (!pages.length || previewTune.hidden) return;
+  if (pvPendingTimer) clearTimeout(pvPendingTimer);
+  pvPendingTimer = setTimeout(runConvertedPreview, 250); // デバウンス（ドラッグ中の連続描画を防ぐ）
+}
+
+async function runConvertedPreview() {
+  pvPendingTimer = null;
+  if (!pages.length || previewTune.hidden) return;
+  if (pvRendering) { pvPendingTimer = setTimeout(runConvertedPreview, 120); return; } // 描画中は後で最新値で
+  const p = pages[pvSampleIdx];
+  if (!p) return;
+  const src = sources[p.srcIdx];
+  const dpi = settings.dpi, q = settings.jpegQuality;
+  pvRendering = true;
+  pvConvWrap.classList.add('loading');
+  try {
+    const res = await rasterizeSample(src.pdfjsDoc, p.pageIndex, p.rotation, dpi, q, false);
+    if (pvConvUrl) URL.revokeObjectURL(pvConvUrl);
+    pvConvUrl = URL.createObjectURL(res.blob);
+    pvConv.src = pvConvUrl;
+    pvCfg.textContent = '（' + dpi + 'dpi・JPEG' + Math.round(q * 100) + '%）';
+    pvPageWidthPt = res.pageWidthPt; applyPvZoom();
+    updateEstimate(res.blob.size);
+  } catch (e) {
+    console.warn('変換後プレビュー描画スキップ:', e);
+    pvEstimate.textContent = 'このページはプレビューできませんでした（書き出しは可能です）';
+    pvNote.textContent = '';
+  } finally {
+    pvRendering = false;
+    pvConvWrap.classList.remove('loading');
+  }
+}
+
+// 容量の目安。元ファイル（前）と圧縮後の見込み（後）を明示的に比べる。
+// 見込み＝サンプル1ページのバイト数×全ページ数（お便り＝画像主体で目安が当たる）
+function updateEstimate(convBytes) {
+  const nPages = pages.length;
+  const originalBytes = sources.reduce((s, x) => s + x.bytes.length, 0);
+  const estTotal = convBytes * nPages;
+  const pct = originalBytes ? Math.round(estTotal / originalBytes * 100) : null;
+  const cls = (pct != null && pct <= 100) ? 'good' : 'over';
+  const pctText = pct != null ? '（<span class="' + cls + '">元の約' + pct + '%</span>）' : '';
+  pvEstimate.innerHTML =
+    '元ファイル 約 ' + escapeHtml(fmtSize(originalBytes))
+    + '　→　圧縮後の見込み 約 <span class="' + cls + '">' + escapeHtml(fmtSize(estTotal)) + '</span>' + pctText
+    + '<span class="pv-est-detail">サンプル1ページ ' + escapeHtml(fmtSize(convBytes)) + ' × 全' + nPages + 'ページ で概算</span>';
+  pvNote.textContent = settings.rasterize
+    ? '※強力圧縮ONの見え方・容量です（実際の書き出しとほぼ一致します）'
+    : '※これは「画像化したとき」の目安です。実際の書き出しでは文字がくっきり残り、容量はこれと同じかそれ以下になります';
+}
+
+/* ---- プレビューのズーム＆パン（既定100%・スライダーで拡大縮小・マウスドラッグでパン・左右同期） ---- */
+function applyPvZoom() {
+  const z = (+pvZoomSlider.value) / 100;
+  pvZoomValEl.textContent = Math.round(z * 100) + '%';
+  if (pvPageWidthPt > 0) {
+    const w = (pvPageWidthPt * z) + 'px';
+    pvOrig.style.width = w;
+    pvConv.style.width = w;
+  }
+}
+pvZoomSlider.addEventListener('input', applyPvZoom);
+pvFitBtn.addEventListener('click', () => {           // 「全体を表示」＝ペイン幅に合わせる
+  if (pvPageWidthPt <= 0) return;
+  const avail = pvOrigWrap.clientWidth - 18;         // paddingぶんを差し引く
+  const pct = Math.max(25, Math.min(400, Math.floor(avail / pvPageWidthPt * 100)));
+  pvZoomSlider.value = pct;
+  applyPvZoom();
+});
+
+// マウスのドラッグでパン（タッチはネイティブスクロールに任せる＝ページスクロールを妨げない）
+function enablePanDrag(wrap) {
+  let down = false, sx = 0, sy = 0, sl = 0, st = 0;
+  wrap.addEventListener('pointerdown', (e) => {
+    if (e.pointerType !== 'mouse') return;
+    down = true; sx = e.clientX; sy = e.clientY; sl = wrap.scrollLeft; st = wrap.scrollTop;
+    wrap.classList.add('grabbing');
+    e.preventDefault();                                       // 画像のネイティブなドラッグ開始を抑止
+    try { wrap.setPointerCapture(e.pointerId); } catch (_) {} // ペイン外まで途切れず追従＝1回で長距離パン
+  });
+  wrap.addEventListener('pointermove', (e) => {
+    if (!down) return;
+    wrap.scrollLeft = sl - (e.clientX - sx);
+    wrap.scrollTop  = st - (e.clientY - sy);
+  });
+  const end = () => { down = false; wrap.classList.remove('grabbing'); };
+  wrap.addEventListener('pointerup', end);
+  wrap.addEventListener('pointercancel', end);
+  // pointerleave では終了しない（ペイン外へ出ても setPointerCapture で追従させ、短く途切れないようにする）
+}
+enablePanDrag(pvOrigWrap);
+enablePanDrag(pvConvWrap);
+
+// 左右パンの同期（同じ場所を見比べられるように）
+function linkPvScroll(from, to) {
+  from.addEventListener('scroll', () => {
+    if (pvSyncing) return;
+    pvSyncing = true;
+    to.scrollLeft = from.scrollLeft;
+    to.scrollTop = from.scrollTop;
+    requestAnimationFrame(() => { pvSyncing = false; });
+  });
+}
+linkPvScroll(pvOrigWrap, pvConvWrap);
+linkPvScroll(pvConvWrap, pvOrigWrap);
+
+/* ============================================================
+   不要情報の削除（検証済み: 方法C。参照を辿って本体を削除し trailer 参照も外す）
+   ============================================================ */
+function stripDocumentInfo(doc) {
+  const N = PDFLib.PDFName.of;
+  // 文書情報(Info辞書): trailerInfo.Info=undefined だけでは孤立オブジェクトが残るため、本体も削除する
+  const infoRef = doc.context.trailerInfo.Info;
+  if (infoRef) { try { doc.context.delete(infoRef); } catch (_) {} }
+  doc.context.trailerInfo.Info = undefined;
+  // 各ページの埋め込みサムネイル /Thumb
+  for (const page of doc.getPages()) page.node.delete(N('Thumb'));
+  // catalog /Metadata(XMP): copyPages経由では通常存在しないが念のため
+  try { doc.catalog.delete(N('Metadata')); } catch (_) {}
+}
+
+/* ============================================================
+   書き出しパイプライン（計画書3.3）
+   copyPages（回転適用）→[画像再圧縮=Phase 3-2で挿入・現在は素通し]
+   →不要情報削除→save({useObjectStreams:true})
+   ※rasterize（強力圧縮）はPhase 3-3で別経路実装。現段階は分岐点のみ。
+   ============================================================ */
+async function exportPdf(opts, onProgress) {
+  // 実効画質（v8）: プリセット添字ではなく settings.dpi/jpegQuality を書き出しに使う。
+  // recompressImages / exportRasterized はどちらも .dpi/.jpegQuality しか読まないので、
+  // この実効preset（preset相当オブジェクト）を渡すだけでスライダー微調整値が反映される。
+  const eff = { dpi: opts.dpi, jpegQuality: opts.jpegQuality };
+
+  // 強力圧縮ON: 全ページを画像化する別経路（Phase 3-3）
+  if (opts.rasterize) {
+    const rd = await exportRasterized(opts, onProgress);
+    if (opts.stripInfo) stripDocumentInfo(rd);
+    return await rd.save({ useObjectStreams: true });
+  }
+
+  const outDoc = await PDFLib.PDFDocument.create();
+
+  // ソースごとに、必要なページを「1回のcopyPages呼び出し」でまとめて複製する。
+  // ページを1枚ずつ別々にcopyPagesすると、複数ページで共有する画像・フォントが
+  // 呼び出しごとに重複コピーされ、出力が元PDFより大きくなる（検証済みの落とし穴）。
+  // ※現在のデータモデルでは同一(srcIdx,pageIndex)は1回しか現れない前提。
+  const indicesBySrc = {};   // srcIdx -> ユニークな pageIndex の配列
+  for (const p of pages) {
+    if (!indicesBySrc[p.srcIdx]) indicesBySrc[p.srcIdx] = [];
+    if (!indicesBySrc[p.srcIdx].includes(p.pageIndex)) indicesBySrc[p.srcIdx].push(p.pageIndex);
+  }
+  const copiedByKey = {};    // 'srcIdx:pageIndex' -> 複製済みPDFPage
+  for (const srcIdx of Object.keys(indicesBySrc)) {
+    const idxList = indicesBySrc[srcIdx];
+    const srcDoc = await PDFLib.PDFDocument.load(sources[srcIdx].bytes);
+    const copied = await outDoc.copyPages(srcDoc, idxList);   // 1回でまとめて＝共有リソースは1つに集約
+    idxList.forEach((pi, i) => { copiedByKey[srcIdx + ':' + pi] = copied[i]; });
+  }
+
+  // 表示順に addPage（回転を適用）
+  for (const p of pages) {
+    const page = copiedByKey[p.srcIdx + ':' + p.pageIndex];
+    if (p.rotation) {
+      const current = page.getRotation().angle || 0;
+      page.setRotation(PDFLib.degrees((current + p.rotation) % 360));
+    }
+    outDoc.addPage(page);
+  }
+
+  // 画像の再圧縮（Phase 3-2）。rasterize時は上で早期returnするためここは通常経路のみ。
+  // v8: プリセット添字ではなく実効値(eff)を渡す＝スライダー微調整の解像度/JPEG品質を反映
+  await recompressImages(outDoc, eff, onProgress);
+  if (opts.stripInfo) stripDocumentInfo(outDoc);
+  const bytes = await outDoc.save({ useObjectStreams: true }); // 構造圧縮（常時実施・要件§7.1）
+  return bytes;
+}
+
+/* 画像化したページに /Link(URI) 注釈を貼り直す（URL・メールをクリック可能に保持）。
+   links = [{ url, rect:[x1,y1,x2,y2] }]（rectはpdf-lib座標＝左下原点・pt）。
+   context.obj は文字列をPDF名に変換するため、URI値だけは PDFString.of で明示する。 */
+function addUriLinks(doc, page, links) {
+  const N = PDFLib.PDFName.of;
+  const ctx = doc.context;
+  const existing = page.node.get(N('Annots'));
+  const annots = existing instanceof PDFLib.PDFArray ? existing : ctx.obj([]);
+  for (const { url, rect } of links) {
+    const dict = ctx.obj({
+      Type: 'Annot', Subtype: 'Link',
+      Rect: rect,
+      Border: [0, 0, 0],                                        // 枠線を出さない
+      A: { Type: 'Action', S: 'URI', URI: PDFLib.PDFString.of(url) },
+    });
+    annots.push(ctx.register(dict));
+  }
+  page.node.set(N('Annots'), annots);
+}
+
+/* ============================================================
+   強力圧縮: ページ丸ごと画像化（Phase 3-3。copyPages経路を使わない独立経路・計画書5章）
+   - pdf.jsで各ページを描画→JPEG化→元の紙寸法で1枚画像として配置
+   - 回転はviewportに焼き込むため出力ページに setRotation はかけない（二重回転防止）
+   - 白背景を敷いて透過部分の黒潰れを防ぐ（最重要）
+   - 1ページずつ逐次処理・即時解放（要件§12）。描画失敗は元のまま複製して継続（要件§9）
+   - opts.keepLinks時は元PDFの埋め込みリンク(URI)を同じ位置に貼り直す
+   ============================================================ */
+async function exportRasterized(opts, onProgress) {
+  const preset = { dpi: opts.dpi, jpegQuality: opts.jpegQuality }; // v8: 実効値（スライダー微調整を反映）
+  const out = await PDFLib.PDFDocument.create();
+  const total = pages.length;
+  let done = 0;
+  for (const p of pages) {
+    const src = sources[p.srcIdx];
+    try {
+      const page = await src.pdfjsDoc.getPage(p.pageIndex + 1);
+      const rotation = (page.rotate + p.rotation) % 360;            // 元PDFの回転＋ユーザー回転
+      const base = page.getViewport({ scale: 1, rotation });        // ポイント単位（回転込み）の寸法
+      let scale = preset.dpi / 72;                                  // 目標dpi（viewportはpt=1/72inch単位）
+      scale = Math.min(scale, Math.sqrt(MAX_CANVAS_AREA / (base.width * base.height)));
+      const vp = page.getViewport({ scale, rotation });
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(vp.width);
+      canvas.height = Math.round(vp.height);
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height); // 透過→黒潰れ防止
+      await page.render({ canvasContext: ctx, viewport: vp }).promise;
+      const blob = await new Promise(r => canvas.toBlob(r, 'image/jpeg', preset.jpegQuality));
+      const jpg = await out.embedJpg(new Uint8Array(await blob.arrayBuffer()));
+      const newPage = out.addPage([base.width, base.height]);       // 紙寸法は元ページ（回転込み）を維持
+      newPage.drawImage(jpg, { x: 0, y: 0, width: base.width, height: base.height });
+      canvas.width = 0; canvas.height = 0;                          // 即時解放
+      // 埋め込みリンク（URL・メール）を保持（設定でONのときだけ）。失敗しても画像化ページ自体は壊さない
+      if (opts.keepLinks) {
+        try {
+          const annots = await page.getAnnotations({ intent: 'display' });
+          const links = [];
+          for (const a of annots) {
+            if (a.subtype !== 'Link' || !a.url) continue;           // 外部URI/mailtoのみ。内部リンク(dest)は対象外
+            const [vx1, vy1, vx2, vy2] = base.convertToViewportRectangle(a.rect); // 左上原点(pt)へ変換（回転込み）
+            const x1 = Math.min(vx1, vx2), x2 = Math.max(vx1, vx2);
+            const yTop = Math.min(vy1, vy2), yBot = Math.max(vy1, vy2);
+            links.push({ url: a.url, rect: [x1, base.height - yBot, x2, base.height - yTop] }); // 左下原点へy反転
+          }
+          if (links.length) addUriLinks(out, newPage, links);
+        } catch (e) { console.warn('リンク保持スキップ:', e); }
+      }
+    } catch (e) {
+      // 描画失敗ページは元のまま複製して継続（要件§9）
+      console.warn('ページ画像化スキップ（元のまま複製）:', e);
+      const fb = await PDFLib.PDFDocument.load(src.bytes.slice());
+      const [copied] = await out.copyPages(fb, [p.pageIndex]);
+      if (p.rotation) copied.setRotation(PDFLib.degrees(((copied.getRotation().angle || 0) + p.rotation) % 360));
+      out.addPage(copied);
+    }
+    if (onProgress) onProgress(++done, total);
+  }
+  return out;
+}
+
+/* ============================================================
+   画像の再圧縮（Phase 3-2。DCTDecode=JPEGのみ。透過・非DCTはスキップ・要件§7.2）
+   ============================================================ */
+function isPureDct(filter) {
+  const N = PDFLib.PDFName.of;
+  if (filter === N('DCTDecode')) return true;   // PDFName.of は同一インスタンスを返すため === で可
+  return filter instanceof PDFLib.PDFArray
+      && filter.size() === 1 && filter.get(0) === N('DCTDecode');
+}
+
+/* ============================================================
+   画像の実配置測定（B方式・設計書2026-07-07）
+   出力docのコンテンツストリームを解析し、画像XObjectごとに
+   「実際に描かれる最大寸法（pt）」を Map<ref.tag, {maxWpt,maxHpt}> で返す。
+   - q/Q/cm でCTMを追跡し、Do で画像/フォームを解決
+   - Form XObject は /Matrix を掛けて再帰（深さ8・循環ガード）
+   - 文字列・16進・辞書・配列・コメント・インライン画像(BI..ID..EI)は安全に読み飛ばす
+   - 失敗はページ/Do単位で握りつぶす（未測定→呼び出し側が安全網2へ）
+   ============================================================ */
+function matMul(m, n) { // PDFの行ベクトル規約: mを先に適用してからn
+  return [
+    m[0] * n[0] + m[1] * n[2],
+    m[0] * n[1] + m[1] * n[3],
+    m[2] * n[0] + m[3] * n[2],
+    m[2] * n[1] + m[3] * n[3],
+    m[4] * n[0] + m[5] * n[2] + n[4],
+    m[4] * n[1] + m[5] * n[3] + n[5],
+  ];
+}
+
+function decodeContentBytes(stream) {
+  if (stream instanceof PDFLib.PDFRawStream) {
+    return PDFLib.decodePDFRawStream(stream).decode(); // Flate等を展開したUint8Array
+  }
+  return stream.getContents(); // 未保存のPDFContentStream等（非圧縮）
+}
+
+function pageContentBytes(node, ctx) {
+  const N = PDFLib.PDFName.of;
+  let contents = node.get(N('Contents'));
+  if (contents instanceof PDFLib.PDFRef) contents = ctx.lookup(contents);
+  if (!contents) return new Uint8Array(0);
+  const streams = [];
+  if (contents instanceof PDFLib.PDFArray) {
+    for (let i = 0; i < contents.size(); i++) {
+      const s = contents.lookup(i);
+      if (s) streams.push(s);
+    }
+  } else {
+    streams.push(contents);
+  }
+  const parts = streams.map(decodeContentBytes);
+  const total = parts.reduce((sum, p) => sum + p.length + 1, 0);
+  const buf = new Uint8Array(total);
+  let off = 0;
+  for (const p of parts) { buf.set(p, off); off += p.length; buf[off++] = 0x20; } // 境界に空白
+  return buf;
+}
+
+function pageResourcesDict(node, ctx) {
+  if (typeof node.Resources === 'function') {
+    const r = node.Resources();
+    if (r) return r;
+  }
+  const raw = node.get(PDFLib.PDFName.of('Resources'));
+  return raw ? ctx.lookup(raw) : undefined;
+}
+
+function bytesToAscii(bytes, s, e) {
+  let r = '';
+  for (let i = s; i < e; i++) r += String.fromCharCode(bytes[i]);
+  return r;
+}
+
+function* contentTokens(bytes) {
+  const n = bytes.length;
+  const isWS = c => c === 0x20 || c === 0x0a || c === 0x0d || c === 0x09 || c === 0x0c || c === 0x00;
+  const isDelim = c => c === 0x28 || c === 0x29 || c === 0x3c || c === 0x3e ||
+                       c === 0x5b || c === 0x5d || c === 0x7b || c === 0x7d ||
+                       c === 0x2f || c === 0x25;
+  let i = 0;
+  while (i < n) {
+    const c = bytes[i];
+    if (isWS(c)) { i++; continue; }
+    if (c === 0x25) {                       // % コメント → 行末まで
+      while (i < n && bytes[i] !== 0x0a && bytes[i] !== 0x0d) i++;
+      continue;
+    }
+    if (c === 0x28) {                       // (文字列): \エスケープ・入れ子対応で読み飛ばし
+      i++; let depth = 1;
+      while (i < n && depth > 0) {
+        const b = bytes[i++];
+        if (b === 0x5c) i++;
+        else if (b === 0x28) depth++;
+        else if (b === 0x29) depth--;
+      }
+      yield { t: 'other' };
+      continue;
+    }
+    if (c === 0x3c) {
+      if (bytes[i + 1] === 0x3c) { i += 2; yield { t: 'other' }; continue; } // <<
+      i++;                                  // <16進文字列>
+      while (i < n && bytes[i] !== 0x3e) i++;
+      i++; yield { t: 'other' }; continue;
+    }
+    if (c === 0x3e) {                       // >>（および迷子の>）
+      i += (bytes[i + 1] === 0x3e) ? 2 : 1;
+      yield { t: 'other' }; continue;
+    }
+    if (c === 0x5b || c === 0x5d || c === 0x7b || c === 0x7d || c === 0x29) {
+      i++; yield { t: 'other' }; continue;
+    }
+    if (c === 0x2f) {                       // /名前
+      i++; const s0 = i;
+      while (i < n && !isWS(bytes[i]) && !isDelim(bytes[i])) i++;
+      yield { t: 'name', v: bytesToAscii(bytes, s0, i) };
+      continue;
+    }
+    const s0 = i;                           // 数値 or 演算子
+    while (i < n && !isWS(bytes[i]) && !isDelim(bytes[i])) i++;
+    const word = bytesToAscii(bytes, s0, i);
+    if (word === 'ID') {                    // インライン画像本体: 空白+EI(+空白or終端) まで読み飛ばし
+      i++;
+      while (i < n) {
+        if (bytes[i] === 0x45 && bytes[i + 1] === 0x49 &&
+            isWS(bytes[i - 1]) &&
+            (i + 2 >= n || isWS(bytes[i + 2]) || isDelim(bytes[i + 2]))) { i += 2; break; }
+        i++;
+      }
+      continue;
+    }
+    const num = parseFloat(word);
+    if (!isNaN(num) && /^[+\-.0-9]/.test(word)) yield { t: 'num', v: num };
+    else yield { t: 'op', v: word };
+  }
+}
+
+function walkContent(bytes, resources, ctx, ctmIn, out, formStack, depth) {
+  if (depth > 8) return;                    // 再帰上限（異常な入れ子の保険）
+  let ctm = ctmIn;
+  const gsStack = [];
+  let operands = [];
+  for (const tok of contentTokens(bytes)) {
+    if (tok.t === 'op') {
+      const op = tok.v;
+      if (op === 'q') gsStack.push(ctm.slice());
+      else if (op === 'Q') { if (gsStack.length) ctm = gsStack.pop(); }
+      else if (op === 'cm' && operands.length >= 6) {
+        const m = [];
+        for (let k = operands.length - 6; k < operands.length; k++) {
+          m.push(operands[k].t === 'num' ? operands[k].v : 0);
+        }
+        ctm = matMul(m, ctm);
+      } else if (op === 'Do' && operands.length >= 1) {
+        const nameTok = operands[operands.length - 1];
+        if (nameTok.t === 'name') resolveDo(nameTok.v, resources, ctx, ctm, out, formStack, depth);
+      }
+      operands = [];
+    } else {
+      operands.push(tok);
+      if (operands.length > 64) operands = operands.slice(-16); // 巨大配列等での肥大防止
+    }
+  }
+}
+
+function resolveDo(name, resources, ctx, ctm, out, formStack, depth) {
+  try {
+    if (!resources) return;
+    const N = PDFLib.PDFName.of;
+    const xobjs = resources.lookup(N('XObject'));
+    if (!(xobjs instanceof PDFLib.PDFDict)) return;
+    const ref = xobjs.get(N(name));                    // tag用（通常は間接参照）
+    const stream = xobjs.lookup(N(name));              // 実体
+    if (!stream || !stream.dict) return;
+    const subtype = stream.dict.get(N('Subtype'));
+    if (subtype === N('Image')) {
+      if (!(ref instanceof PDFLib.PDFRef)) return;     // 直埋め込みは対象外→安全網2
+      const w = Math.hypot(ctm[0], ctm[1]);            // 画像は単位正方形→CTMで実寸(pt)
+      const h = Math.hypot(ctm[2], ctm[3]);
+      const cur = out.get(ref.tag) || { maxWpt: 0, maxHpt: 0 };
+      cur.maxWpt = Math.max(cur.maxWpt, w);
+      cur.maxHpt = Math.max(cur.maxHpt, h);
+      out.set(ref.tag, cur);
+    } else if (subtype === N('Form')) {
+      const key = (ref instanceof PDFLib.PDFRef) ? ref.tag : null;
+      if (key && formStack.has(key)) return;           // 循環参照ガード
+      if (key) formStack.add(key);
+      try {
+        let inner = ctm;
+        const mtx = stream.dict.lookup(N('Matrix'));
+        if (mtx instanceof PDFLib.PDFArray && mtx.size() === 6) {
+          const m = [];
+          for (let k = 0; k < 6; k++) m.push(mtx.lookup(k).asNumber());
+          inner = matMul(m, ctm);
+        }
+        const fres = stream.dict.lookup(N('Resources')) || resources; // 無ければ親を継承
+        walkContent(decodeContentBytes(stream), fres, ctx, inner, out, formStack, depth + 1);
+      } finally {
+        if (key) formStack.delete(key);
+      }
+    }
+  } catch (e) { /* 個別Doの失敗は無視（未測定→安全網2） */ }
+}
+
+function measureImagePlacements(doc) {
+  const out = new Map();
+  for (const page of doc.getPages()) {
+    try {
+      const bytes = pageContentBytes(page.node, doc.context);
+      const res = pageResourcesDict(page.node, doc.context);
+      walkContent(bytes, res, doc.context, [1, 0, 0, 1, 0, 0], out, new Set(), 0);
+    } catch (e) {
+      console.warn('配置測定スキップ（ページ単位）:', e);
+    }
+  }
+  return out;
+}
+
+function collectImageTargets(doc) {
+  const N = PDFLib.PDFName.of;
+  const targets = [];
+  for (const [ref, obj] of doc.context.enumerateIndirectObjects()) {
+    if (!(obj instanceof PDFLib.PDFRawStream)) continue;
+    const d = obj.dict;
+    if (d.get(N('Subtype')) !== N('Image')) continue;
+    if (d.has(N('SMask')) || d.has(N('Mask'))) continue;           // 透過保護: 無条件スキップ
+    if (d.get(N('ImageMask')) === PDFLib.PDFBool.True) continue;   // ステンシルマスクは対象外
+    if (!isPureDct(d.get(N('Filter')))) continue;                  // v1はDCTDecodeのみ
+    targets.push([ref, obj]);
+  }
+  return targets;
+}
+
+async function recompressImages(doc, preset, onProgress) {
+  const targets = collectImageTargets(doc);
+  if (!targets.length) return;
+  const placements = measureImagePlacements(doc);                  // 安全網1: 実配置（B方式）
+  let docMaxPageLongPt = 0;                                        // 安全網2: 最大ページ基準
+  for (const pg of doc.getPages()) {
+    const s = pg.getSize();
+    docMaxPageLongPt = Math.max(docMaxPageLongPt, s.width, s.height);
+  }
+  if (!docMaxPageLongPt) docMaxPageLongPt = 841.89;                // 保険（A4長辺pt）
+  let done = 0;
+  for (const [ref, stream] of targets) {
+    let bmp = null, canvas = null;
+    try {
+      const orig = stream.getContents();                           // Filter適用前の生バイト＝JPEGそのもの
+      bmp = await createImageBitmap(new Blob([orig], { type: 'image/jpeg' }));
+      const p = placements.get(ref.tag);
+      let scale;
+      if (p && (p.maxWpt > 0 || p.maxHpt > 0)) {                   // 実配置寸法(pt)→必要px
+        const needW = p.maxWpt / 72 * preset.dpi;
+        const needH = p.maxHpt / 72 * preset.dpi;
+        scale = Math.min(1, Math.max(needW / bmp.width, needH / bmp.height));
+      } else {                                                     // 配置不明: 大きめに残す安全側
+        const needLong = docMaxPageLongPt / 72 * preset.dpi;
+        scale = Math.min(1, needLong / Math.max(bmp.width, bmp.height));
+      }
+      scale = Math.min(scale, Math.sqrt(MAX_CANVAS_AREA / (bmp.width * bmp.height)));
+      const w = Math.max(1, Math.round(bmp.width * scale));
+      const h = Math.max(1, Math.round(bmp.height * scale));
+      canvas = document.createElement('canvas');                   // 最初から縮小サイズで作る（iOSのCanvas面積対策）
+      canvas.width = w; canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, h);            // JPEGは透過なし。下地を白に
+      ctx.drawImage(bmp, 0, 0, w, h);
+      const blob = await new Promise(r => canvas.toBlob(r, 'image/jpeg', preset.jpegQuality));
+      const next = new Uint8Array(await blob.arrayBuffer());
+      if (next.length < orig.length) {                             // 縮まなければ元のまま（要件§7.2・無駄な劣化を避ける）
+        const newStream = doc.context.stream(next, {
+          Type: 'XObject', Subtype: 'Image',
+          Width: w, Height: h,
+          ColorSpace: 'DeviceRGB', BitsPerComponent: 8, Filter: 'DCTDecode',
+        });
+        doc.context.assign(ref, newStream);                        // 新しい辞書で丸ごと置換（/DecodeParms等の残骸も消える）
+      }
+    } catch (e) {
+      // 当該画像のみ元のまま残し継続（要件§9）。例: CMYK JPEGはブラウザでデコード不可のことがある
+      console.warn('画像再圧縮スキップ:', e);
+    } finally {
+      if (bmp) bmp.close();                                        // 逐次処理・即時解放（要件§12）
+      if (canvas) { canvas.width = 0; canvas.height = 0; }
+      if (onProgress) onProgress(++done, targets.length);
+    }
+  }
+}
+
+/* ============================================================
+   発行版=編集ロック（要件§7.6・Phase 4.5）
+   - 書き出し済みバイト列への後処理として qpdf-wasm で AES-256 暗号化する
+   - オーナーパスワードはランダム生成し、ユーザーに見せない・どこにも保存しない
+   - 閲覧パスワードなし（誰でも開ける）。許可は 編集不可・印刷可・内容コピー可
+   - lib/qpdf.js（ローダー）と lib/qpdf.wasm.js（wasmのbase64）はトグルONで
+     書き出す時に初めて読み込む（約1.8MB。使わない人に負担をかけない）。
+     .wasm を直接 fetch しないのは file:// でブロックされるため（pdf.jsのworkerと同じ事情）
+   ============================================================ */
+let qpdfPromise = null;
+
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = src;
+    s.onload = resolve;
+    s.onerror = () => reject(new Error('スクリプトを読み込めませんでした: ' + src));
+    document.head.appendChild(s);
+  });
+}
+
+function base64ToBytes(b64) {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function randomOwnerPassword() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+  const buf = new Uint8Array(32);
+  crypto.getRandomValues(buf);
+  let s = '';
+  for (const b of buf) s += chars[b % chars.length];
+  return s;
+}
+
+async function getQpdf() {
+  if (!qpdfPromise) {
+    qpdfPromise = (async () => {
+      await loadScript('lib/qpdf.js');       // グローバル Module（Emscriptenファクトリ）を定義
+      await loadScript('lib/qpdf.wasm.js');  // グローバル QPDF_WASM_BASE64 を定義
+      // このビルドは wasmBinary 非対応（locateFile のみ）。base64→Blob のオブジェクトURLを
+      // 渡すことで、file:// ページでも fetch 可能な形で wasm を供給する
+      const wasmUrl = URL.createObjectURL(
+        new Blob([base64ToBytes(QPDF_WASM_BASE64)], { type: 'application/wasm' }));
+      try {
+        return await Module({
+          locateFile: () => wasmUrl,
+          print: () => {}, printErr: () => {},
+        });
+      } finally {
+        URL.revokeObjectURL(wasmUrl);
+      }
+    })().catch(e => { qpdfPromise = null; throw e; }); // 失敗を固定化せず次回の書き出しで再試行できるようにする
+  }
+  return qpdfPromise;
+}
+
+async function lockPdf(bytes) {
+  const qpdf = await getQpdf();
+  const pw = randomOwnerPassword();
+  qpdf.FS.writeFile('/in.pdf', bytes);
+  try {
+    // qpdf --encrypt <user=なし> <owner> 256 --modify=none --print=full --extract=y -- in out
+    const code = qpdf.callMain(['--encrypt', '', pw, '256',
+      '--modify=none', '--print=full', '--extract=y', '--', '/in.pdf', '/out.pdf']);
+    if (code !== 0) throw new Error('qpdf exit code ' + code);
+    return qpdf.FS.readFile('/out.pdf');
+  } finally {
+    try { qpdf.FS.unlink('/in.pdf'); } catch (_) {}
+    try { qpdf.FS.unlink('/out.pdf'); } catch (_) {}
+  }
+}
+
+exportBtn.addEventListener('click', async () => {
+  if (!pages.length) return;
+  exportBtn.disabled = true;
+  results.hidden = true;
+  // 初期は不定状態（画像枚数が確定してから recompressImages が「n/m枚処理中」に更新する）
+  progressWrap.hidden = false;
+  progressBar.style.width = '8%';
+  progressText.textContent = '書き出し中…';
+  try {
+    const origTotal = sources.reduce((s, x) => s + x.bytes.length, 0);
+    let bytes = await exportPdf(settings, (d, t) => showProgress(d, t));
+    // 発行版=編集ロック（要件§7.6）。失敗しても書き出し自体は成立させ、結果表示で正直に伝える
+    let lockState = null; // null=OFF / 'locked'=ロック済み / 'failed'=かけられず通常のまま
+    if (settings.lock) {
+      progressWrap.hidden = false;
+      progressText.textContent = '編集ロックをかけています…';
+      try {
+        bytes = await lockPdf(bytes);
+        lockState = 'locked';
+      } catch (e) {
+        console.error('編集ロック失敗:', e);
+        lockState = 'failed';
+      }
+    }
+    finishProgress();
+    lastExport = { bytes, name: defaultOutName() };
+    showResults(origTotal, bytes.length, lockState);
+  } catch (err) {
+    console.error('書き出し失敗:', err);
+    hideProgress();
+    alert('書き出しに失敗しました。ページ構成を確認してください。');
+  } finally {
+    exportBtn.disabled = pages.length === 0;
+  }
+});
+
+function showProgress(done, total) {
+  progressWrap.hidden = false;
+  const pct = total ? Math.round(done / total * 100) : 0;
+  progressBar.style.width = pct + '%';
+  progressText.textContent = done + '/' + total + '枚処理中';
+}
+function finishProgress() {
+  progressBar.style.width = '100%';
+  progressText.textContent = '完了';
+}
+function hideProgress() {
+  progressWrap.hidden = true;
+  progressBar.style.width = '0%';
+  progressText.textContent = '';
+}
+
+function defaultOutName() {
+  const first = sources[0] ? sources[0].name : 'output';
+  return first.replace(/\.pdf$/i, '') + '_編集済み';
+}
+
+function showResults(orig, out, lockState) {
+  resultSize.textContent = '元 ' + fmtSize(orig) + '  →  出力 ' + fmtSize(out);
+  const pct = orig > 0 ? (1 - out / orig) * 100 : 0;
+  if (pct >= 1) {
+    resultReduce.innerHTML = '<span class="result-reduce">約' + Math.round(pct) + '% 小さくなりました</span>';
+  } else if (pct >= -2) {
+    resultReduce.textContent = 'サイズはほぼ変わりませんでした';
+  } else {
+    resultReduce.textContent = '元より大きくなりました（この設定では小さくなりませんでした）';
+  }
+  rasterNote.hidden = true; // 強力圧縮はPhase 3-3で実装済み（未対応注記は不要）
+  // 発行版の結果表示（成功・失敗とも正直に伝える。要件§7.6）
+  if (lockState === 'locked') {
+    lockNote.className = 'lock-note ok';
+    lockNote.textContent = '編集ロック済み（発行版）で書き出しました。このファイルはこのツールでも再編集できません。元の編集用PDFを別に保管してください';
+    lockNote.hidden = false;
+  } else if (lockState === 'failed') {
+    lockNote.className = 'lock-note fail';
+    lockNote.textContent = '編集ロックをかけられなかったため、通常のPDF（ロックなし）として書き出しました。配布前にご注意ください';
+    lockNote.hidden = false;
+  } else {
+    lockNote.hidden = true;
+  }
+  filenameInput.value = lastExport.name;
+  // プレビューは折りたたみ・未生成に戻す
+  previewGrid.innerHTML = '';
+  previewGrid.hidden = true;
+  delete previewGrid.dataset.rendered;
+  previewToggle.setAttribute('aria-expanded', 'false');
+  previewToggle.querySelector('.pv-label').textContent = '圧縮後のプレビューを見る';
+
+  results.hidden = false;
+  results.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+downloadFinalBtn.addEventListener('click', () => {
+  if (!lastExport) return;
+  let name = (filenameInput.value || defaultOutName()).trim();
+  name = name.replace(/\.pdf$/i, '') + '.pdf';
+  const blob = new Blob([lastExport.bytes], { type: 'application/pdf' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  a.click();
+  URL.revokeObjectURL(url);
+});
+
+// 書き出し後プレビュー（要件§7.4）。出力bytesは slice() で pdf.js へ（要件§12）
+previewToggle.addEventListener('click', async () => {
+  const expanded = previewToggle.getAttribute('aria-expanded') === 'true';
+  if (expanded) {
+    previewGrid.hidden = true;
+    previewToggle.setAttribute('aria-expanded', 'false');
+    previewToggle.querySelector('.pv-label').textContent = '圧縮後のプレビューを見る';
+    return;
+  }
+  previewToggle.setAttribute('aria-expanded', 'true');
+  previewToggle.querySelector('.pv-label').textContent = 'プレビューを隠す';
+  previewGrid.hidden = false;
+  if (!previewGrid.dataset.rendered && lastExport) {
+    await renderPreview(lastExport.bytes);
+    previewGrid.dataset.rendered = '1';
+  }
+});
+
+async function renderPreview(bytes) {
+  previewGrid.innerHTML = '<div class="preview-loading">プレビューを作成中…</div>';
+  try {
+    const doc = await pdfjsLib.getDocument({ data: bytes.slice() }).promise; // slice必須
+    previewGrid.innerHTML = '';
+    for (let i = 0; i < doc.numPages; i++) {
+      const url = await renderPdfThumb(doc, i, 0.4);
+      const cell = document.createElement('div');
+      cell.className = 'preview-cell';
+      cell.innerHTML = '<img src="' + url + '" alt=""><span class="preview-num">' + (i + 1) + '</span>';
+      previewGrid.appendChild(cell);
+    }
+    if (doc.destroy) doc.destroy();
+  } catch (e) {
+    console.warn('プレビュー生成失敗:', e);
+    previewGrid.innerHTML = '<div class="preview-loading">プレビューを表示できませんでした</div>';
+  }
+}
+
+// ページ構成が変わったら前回の書き出し結果は無効化する
+function invalidateExport() {
+  lastExport = null;
+  if (results) results.hidden = true;
+}
+
+function fmtSize(bytes) {
+  if (bytes < 1024) return bytes + ' B';
+  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+  return (bytes / 1024 / 1024).toFixed(1) + ' MB';
+}
+
+/* ============================================================
+   リセット（要件§5）
+   ============================================================ */
+resetBtn.addEventListener('click', () => {
+  if (drag) return;
+  sources = [];
+  pages = [];
+  for (const k in thumbCache) delete thumbCache[k];
+  keyCounter = 0;
+  lastExport = null;
+  results.hidden = true;
+  hideProgress();
+  banner.hidden = true;
+  previewGrid.innerHTML = '';
+  delete previewGrid.dataset.rendered;
+  // ライブプレビューの後片付け（objectURL解放・画像クリア。表示/非表示は renderGrid→refreshPreview が処理）
+  if (pvOrigUrl) { URL.revokeObjectURL(pvOrigUrl); pvOrigUrl = null; }
+  if (pvConvUrl) { URL.revokeObjectURL(pvConvUrl); pvConvUrl = null; }
+  pvOrig.removeAttribute('src'); pvConv.removeAttribute('src');
+  pvEstimate.textContent = ''; pvNote.textContent = ''; pvCfg.textContent = '';
+  updateStatus();
+  renderGrid();
+});
+
+/* ============================================================
+   ユーティリティ
+   ============================================================ */
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+}
+function escapeAttr(s) { return escapeHtml(s); }
+
+// 初期描画（要件v8: 画質はchip＋スライダー。tips常時表示は廃止し「？」ポップアップと安全警告に集約）
+renderPresetChips();
+syncQualityUI();
+renderGrid();
+updateStatus();
