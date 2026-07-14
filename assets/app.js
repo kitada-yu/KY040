@@ -1684,15 +1684,23 @@ async function recompressCmykViaPdfjs(doc, cmykTargets, placements, docMaxPageLo
   }
   if (!meta.length) return;
   // embedJpgは画像ストリームを遅延登録する。flushで確定させてから /Decode を元と一致させる（重要：色反転防止）
-  await mini.flush();
-  for (const m of meta) {
-    const emb = mini.context.lookup(m.imgRef);
-    if (!emb || !emb.dict) continue;
-    if (m.decodeNums) emb.dict.set(N('Decode'), mini.context.obj(m.decodeNums)); // 元と同じ反転指定に合わせる
-    else emb.dict.delete(N('Decode'));                                           // 元は無し→embedJpgが付けた[1 0 1 0…]を除去
+  let pdfjsDoc;
+  try {
+    await mini.flush();
+    for (const m of meta) {
+      const emb = mini.context.lookup(m.imgRef);
+      if (!emb || !emb.dict) continue;
+      if (m.decodeNums) emb.dict.set(N('Decode'), mini.context.obj(m.decodeNums)); // 元と同じ反転指定に合わせる
+      else emb.dict.delete(N('Decode'));                                           // 元は無し→embedJpgが付けた[1 0 1 0…]を除去
+    }
+    const miniBytes = await mini.save({ useObjectStreams: true });
+    pdfjsDoc = await pdfjsLib.getDocument({ data: miniBytes.slice() }).promise;    // §12: 複製を渡す
+  } catch (e) {
+    // 一括処理(flush/save/getDocument)の失敗は当該CMYK群を元のまま残し、書き出し全体は続行（要件§9）
+    console.warn('CMYK一括処理スキップ（元のまま）:', e);
+    for (const m of meta) tick();   // どのCMYK画像も未処理→進捗だけ進める
+    return;
   }
-  const miniBytes = await mini.save({ useObjectStreams: true });
-  const pdfjsDoc = await pdfjsLib.getDocument({ data: miniBytes.slice() }).promise; // §12: 複製を渡す
   try {
     for (const m of meta) {
       let canvas = null;
