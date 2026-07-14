@@ -34,6 +34,9 @@
 - 使用ライブラリは pdf-lib 1.17.1（MIT）・pdf.js 3.11.174（Apache-2.0）・
   qpdf-wasm（`@neslinesli93/qpdf-wasm` 0.3.0・qpdf本体はApache-2.0。発行版=編集ロック機能のみで使用。Phase 4.5で同梱済み）・標準Canvas APIのみ。
   Ghostscript / PyMuPDF / MuPDF 等のAGPLツールは理由を問わず使用禁止
+  - **将来の高機能化に限り、ライブラリ追加を検討可**（例: 高画質な再サンプリング・WebP出力）。ただし
+    ①ユーザー承認を必須とし、②ライセンスは MIT / Apache / BSD 等に限る（**AGPLは配布義務のため引き続き禁止**）、
+    ③ブラウザ完結・`lib/` 自前同梱・非ESモジュールの各制約は維持する。既定は「増やさない」。
 - フレームワーク・ビルドツールは導入しない。ファイル構成は
   `index.html`＋`assets/app.css`＋`assets/app.js`＋`lib/` の分割構成を維持する
   （2026-07-13ユーザー指示でメンテナンス性・Cloudflare Pages準備のため単一HTMLから分割。これ以上の細分化はユーザーに相談）
