@@ -1348,6 +1348,31 @@ async function exportRasterized(opts, onProgress) {
 /* ============================================================
    画像の再圧縮（Phase 3-2。DCTDecode=JPEGのみ。透過・非DCTはスキップ・要件§7.2）
    ============================================================ */
+// JPEG(DCTDecode)の生バイトから色成分数を返す（1=グレー/3=RGB系/4=CMYK系）。判定不能・非JPEGは0。
+// createImageBitmapはCMYK(4)を正しく扱えない（色反転）ため、1/3のときだけブラウザデコードに使う。
+function jpegComponentCount(bytes) {
+  if (!bytes || bytes.length < 4 || bytes[0] !== 0xFF || bytes[1] !== 0xD8) return 0;
+  let i = 2;
+  const n = bytes.length;
+  while (i + 1 < n) {
+    if (bytes[i] !== 0xFF) { i++; continue; }          // マーカー先頭(0xFF)まで進む
+    let m = bytes[i + 1];
+    while (m === 0xFF && i + 1 < n) { i++; m = bytes[i + 1]; } // 連続する0xFF(フィル)を読み飛ばす
+    // 長さを持たない単独マーカー: SOI(D8)/EOI(D9)/TEM(01)/RSTn(D0-D7)
+    if (m === 0xD8 || m === 0xD9 || m === 0x01 || (m >= 0xD0 && m <= 0xD7)) { i += 2; continue; }
+    if (i + 3 >= n) break;
+    const len = (bytes[i + 2] << 8) | bytes[i + 3];
+    // SOFマーカー(C0-CF)。ただしC4=DHT/C8=JPG/CC=DACは除く
+    if (m >= 0xC0 && m <= 0xCF && m !== 0xC4 && m !== 0xC8 && m !== 0xCC) {
+      // セグメント: FF Cn | 長さ(2) | 精度(1) | 高さ(2) | 幅(2) | 成分数(1)
+      const idx = i + 9;
+      return idx < n ? bytes[idx] : 0;
+    }
+    i += 2 + len;
+  }
+  return 0;
+}
+
 function isPureDct(filter) {
   const N = PDFLib.PDFName.of;
   if (filter === N('DCTDecode')) return true;   // PDFName.of は同一インスタンスを返すため === で可
@@ -1578,59 +1603,149 @@ function collectImageTargets(doc) {
   return targets;
 }
 
+// 実配置(B方式)＋Canvas面積クランプから、出力スケール(≤1)を求める。RGB経路とCMYK経路で共有。
+function neededScale(ref, w, h, placements, docMaxPageLongPt, dpi) {
+  const p = placements.get(ref.tag);
+  let scale;
+  if (p && (p.maxWpt > 0 || p.maxHpt > 0)) {          // 実配置寸法(pt)→必要px
+    const needW = p.maxWpt / 72 * dpi;
+    const needH = p.maxHpt / 72 * dpi;
+    scale = Math.min(1, Math.max(needW / w, needH / h));
+  } else {                                            // 配置不明: 大きめに残す安全側
+    const needLong = docMaxPageLongPt / 72 * dpi;
+    scale = Math.min(1, needLong / Math.max(w, h));
+  }
+  return Math.min(scale, Math.sqrt(MAX_CANVAS_AREA / (w * h)));
+}
+
+// グレー/RGBのJPEG＝ブラウザで安全にデコードできる。従来どおり createImageBitmap で再圧縮。
+async function recompressRgbImage(doc, ref, stream, orig, placements, docMaxPageLongPt, preset) {
+  let bmp = null, canvas = null;
+  try {
+    bmp = await createImageBitmap(new Blob([orig], { type: 'image/jpeg' }));
+    const scale = neededScale(ref, bmp.width, bmp.height, placements, docMaxPageLongPt, preset.dpi);
+    const w = Math.max(1, Math.round(bmp.width * scale));
+    const h = Math.max(1, Math.round(bmp.height * scale));
+    canvas = document.createElement('canvas');
+    canvas.width = w; canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, h);   // JPEGは透過なし。下地を白に
+    ctx.drawImage(bmp, 0, 0, w, h);
+    const blob = await new Promise(r => canvas.toBlob(r, 'image/jpeg', preset.jpegQuality));
+    const next = new Uint8Array(await blob.arrayBuffer());
+    if (next.length < orig.length) {                     // 縮まなければ元のまま
+      const newStream = doc.context.stream(next, {
+        Type: 'XObject', Subtype: 'Image',
+        Width: w, Height: h,
+        ColorSpace: 'DeviceRGB', BitsPerComponent: 8, Filter: 'DCTDecode',
+      });
+      doc.context.assign(ref, newStream);
+    }
+  } catch (e) {
+    console.warn('画像再圧縮スキップ:', e);
+  } finally {
+    if (bmp) bmp.close();
+    if (canvas) { canvas.width = 0; canvas.height = 0; }
+  }
+}
+
+// CMYK等（ブラウザが正しくデコードできない）JPEG群を、原本の色指定(/Decode)を完全一致させた
+// 1つの小PDFに集約し、pdf.jsで一度だけ正しくRGB描画してから再圧縮する。
+// 「原本と同じ入力を、原本プレビューと同じエンジン(pdf.js)に渡す」ので色が必ず一致する。
+async function recompressCmykViaPdfjs(doc, cmykTargets, placements, docMaxPageLongPt, dpi, jpegQuality, tick) {
+  if (!cmykTargets.length) return;
+  const N = PDFLib.PDFName.of;
+  const mini = await PDFLib.PDFDocument.create();
+  const meta = [];   // {ref, origLen, pageNum}
+  for (const [ref, stream] of cmykTargets) {
+    try {
+      const orig = stream.getContents();
+      const nativeW = stream.dict.lookup(N('Width')).asNumber();
+      const nativeH = stream.dict.lookup(N('Height')).asNumber();
+      const scale = neededScale(ref, nativeW, nativeH, placements, docMaxPageLongPt, dpi);
+      const w = Math.max(1, Math.round(nativeW * scale));   // 出力(縮小後)サイズ＝ページ寸法にする
+      const h = Math.max(1, Math.round(nativeH * scale));   // →巨大ページを作らずに済む
+      const img = await mini.embedJpg(orig);                // 生バイトはそのまま。W/H/BPC/CMYKを設定
+      const emb = mini.context.lookup(img.ref);
+      const srcDecode = stream.dict.lookup(N('Decode'));    // 色反転指定を「元と完全一致」させる（二重反転防止）
+      if (srcDecode && typeof srcDecode.size === 'function') {
+        const nums = [];
+        for (let k = 0; k < srcDecode.size(); k++) nums.push(srcDecode.get(k).asNumber());
+        emb.dict.set(N('Decode'), mini.context.obj(nums));
+      } else {
+        emb.dict.delete(N('Decode'));
+      }
+      const page = mini.addPage([w, h]);
+      page.drawImage(img, { x: 0, y: 0, width: w, height: h });
+      meta.push({ ref, origLen: orig.length, pageNum: mini.getPageCount() });
+    } catch (e) {
+      console.warn('CMYK画像の準備スキップ:', e);
+      tick();   // 準備失敗も進捗を進める（元のまま＝色は正しい）
+    }
+  }
+  if (!meta.length) return;
+  const miniBytes = await mini.save({ useObjectStreams: true });
+  const pdfjsDoc = await pdfjsLib.getDocument({ data: miniBytes.slice() }).promise; // §12: 複製を渡す
+  try {
+    for (const m of meta) {
+      let canvas = null;
+      try {
+        const pg = await pdfjsDoc.getPage(m.pageNum);
+        const vp = pg.getViewport({ scale: 1 });          // ページ寸法＝出力寸法なのでscale=1
+        canvas = document.createElement('canvas');
+        canvas.width = Math.round(vp.width);
+        canvas.height = Math.round(vp.height);
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+        await pg.render({ canvasContext: ctx, viewport: vp }).promise;   // pdf.jsが正しくCMYK→RGB
+        const blob = await new Promise(r => canvas.toBlob(r, 'image/jpeg', jpegQuality));
+        const next = new Uint8Array(await blob.arrayBuffer());
+        if (next.length < m.origLen) {                    // 縮まなければ元のまま
+          const newStream = doc.context.stream(next, {
+            Type: 'XObject', Subtype: 'Image',
+            Width: canvas.width, Height: canvas.height,
+            ColorSpace: 'DeviceRGB', BitsPerComponent: 8, Filter: 'DCTDecode',
+          });
+          doc.context.assign(m.ref, newStream);
+        }
+      } catch (e) {
+        console.warn('CMYK画像の再圧縮スキップ:', e);       // 失敗時は元のまま＝色は正しい
+      } finally {
+        if (canvas) { canvas.width = 0; canvas.height = 0; }
+        tick();
+      }
+    }
+  } finally {
+    pdfjsDoc.destroy();   // 一時ドキュメントは即破棄（メモリ・§12）
+  }
+}
+
 async function recompressImages(doc, preset, onProgress) {
   const targets = collectImageTargets(doc);
   if (!targets.length) return;
-  const placements = measureImagePlacements(doc);                  // 安全網1: 実配置（B方式）
+  const placements = measureImagePlacements(doc);                  // 安全網1: 実配置(B方式)
   let docMaxPageLongPt = 0;                                        // 安全網2: 最大ページ基準
   for (const pg of doc.getPages()) {
     const s = pg.getSize();
     docMaxPageLongPt = Math.max(docMaxPageLongPt, s.width, s.height);
   }
   if (!docMaxPageLongPt) docMaxPageLongPt = 841.89;                // 保険（A4長辺pt）
+  const total = targets.length;
   let done = 0;
+  const tick = () => { if (onProgress) onProgress(++done, total); };
+  // 色数で仕分け: グレー(1)/RGB(3)=ブラウザで安全→従来の速い経路。それ以外(CMYK等)→pdf.js経路（正しい色）
+  const cmykTargets = [];
   for (const [ref, stream] of targets) {
-    let bmp = null, canvas = null;
-    try {
-      const orig = stream.getContents();                           // Filter適用前の生バイト＝JPEGそのもの
-      bmp = await createImageBitmap(new Blob([orig], { type: 'image/jpeg' }));
-      const p = placements.get(ref.tag);
-      let scale;
-      if (p && (p.maxWpt > 0 || p.maxHpt > 0)) {                   // 実配置寸法(pt)→必要px
-        const needW = p.maxWpt / 72 * preset.dpi;
-        const needH = p.maxHpt / 72 * preset.dpi;
-        scale = Math.min(1, Math.max(needW / bmp.width, needH / bmp.height));
-      } else {                                                     // 配置不明: 大きめに残す安全側
-        const needLong = docMaxPageLongPt / 72 * preset.dpi;
-        scale = Math.min(1, needLong / Math.max(bmp.width, bmp.height));
-      }
-      scale = Math.min(scale, Math.sqrt(MAX_CANVAS_AREA / (bmp.width * bmp.height)));
-      const w = Math.max(1, Math.round(bmp.width * scale));
-      const h = Math.max(1, Math.round(bmp.height * scale));
-      canvas = document.createElement('canvas');                   // 最初から縮小サイズで作る（iOSのCanvas面積対策）
-      canvas.width = w; canvas.height = h;
-      const ctx = canvas.getContext('2d');
-      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, h);            // JPEGは透過なし。下地を白に
-      ctx.drawImage(bmp, 0, 0, w, h);
-      const blob = await new Promise(r => canvas.toBlob(r, 'image/jpeg', preset.jpegQuality));
-      const next = new Uint8Array(await blob.arrayBuffer());
-      if (next.length < orig.length) {                             // 縮まなければ元のまま（要件§7.2・無駄な劣化を避ける）
-        const newStream = doc.context.stream(next, {
-          Type: 'XObject', Subtype: 'Image',
-          Width: w, Height: h,
-          ColorSpace: 'DeviceRGB', BitsPerComponent: 8, Filter: 'DCTDecode',
-        });
-        doc.context.assign(ref, newStream);                        // 新しい辞書で丸ごと置換（/DecodeParms等の残骸も消える）
-      }
-    } catch (e) {
-      // 当該画像のみ元のまま残し継続（要件§9）。例: CMYK JPEGはブラウザでデコード不可のことがある
-      console.warn('画像再圧縮スキップ:', e);
-    } finally {
-      if (bmp) bmp.close();                                        // 逐次処理・即時解放（要件§12）
-      if (canvas) { canvas.width = 0; canvas.height = 0; }
-      if (onProgress) onProgress(++done, targets.length);
+    const orig = stream.getContents();
+    const comps = jpegComponentCount(orig);
+    if (comps === 1 || comps === 3) {
+      await recompressRgbImage(doc, ref, stream, orig, placements, docMaxPageLongPt, preset);
+      tick();
+    } else {
+      cmykTargets.push([ref, stream]);                             // まとめて後段でpdf.js処理
     }
   }
+  await recompressCmykViaPdfjs(doc, cmykTargets, placements, docMaxPageLongPt, preset.dpi, preset.jpegQuality, tick);
 }
 
 /* ============================================================
