@@ -36,6 +36,17 @@ const HELP = {
         + '<ul><li>画像化OFFなら、文字（テキスト）と透過イラストは劣化しません</li>'
         + '<li>細かさは「実際に印刷される大きさ」が基準です。大きな用紙でも粗くなりません</li></ul>',
   },
+  autofit: {
+    title: '目標サイズから自動設定',
+    html: '<p>「○MBくらいに収めたい」というときに使います。目標サイズを入れて「おまかせで設定」を押すと、'
+        + '<strong>その容量に収まる中で、いちばん画質のよい設定</strong>を自動で探して、解像度スライダーと強力圧縮の設定に反映します。</p>'
+        + '<p>探し方は、まず<strong>ふつうの圧縮のまま解像度を下げ</strong>、それでも収まらなければ'
+        + '<strong>強力圧縮（ページを画像化）に切り替え</strong>、最後にさらに解像度を下げます。'
+        + 'JPEG品質は<strong>75%（標準）で固定</strong>したまま調整します。</p>'
+        + '<p>表示される容量は<strong>サンプル1ページからの概算（目安）</strong>で、実際とは1割前後ずれることがあります。'
+        + '設定後は下のプレビューで見え方を確かめてください。'
+        + 'どうしても収まらないときは、ページを分けて書き出すか、JPEG品質を手動で下げる方法もあります。</p>',
+  },
   strip: {
     title: '不要な情報を削除',
     html: '<p>作成者名・日時などの隠れた情報を削除します（見た目・印刷は変わりません）。'
@@ -116,7 +127,7 @@ const settings = {
   quality: 2,
   dpi: QUALITY_PRESETS[2].dpi,
   jpegQuality: QUALITY_PRESETS[2].jpegQuality,
-  stripInfo: true, rasterize: false, keepLinks: true, lock: false,
+  stripInfo: true, rasterize: false, keepLinks: true, lock: true,
 };
 let lastExport = null; // { bytes, name }
 
@@ -137,6 +148,13 @@ const dpiSub         = document.getElementById('dpiSub');         // 解像度�
 const qSub           = document.getElementById('qSub');           // JPEG品質スライダーの副ラベル（モード連動）
 const qualityTextNote = document.getElementById('qualityTextNote'); // 「文字は常にくっきり」（画像化OFF時のみ）
 const qualityWarn    = document.getElementById('qualityWarn');   // 安全警告①: 低解像度
+// 目標サイズから自動設定（要件v12・Phase 3-4）
+const targetSizeInput = document.getElementById('targetSizeInput');
+const autofitBtn     = document.getElementById('autofitBtn');
+const autofitProgress = document.getElementById('autofitProgress');
+const autofitBar     = document.getElementById('autofitBar');
+const autofitText    = document.getElementById('autofitText');
+const autofitResult  = document.getElementById('autofitResult');
 // トグル
 const stripToggle    = document.getElementById('stripToggle');
 const rasterToggle   = document.getElementById('rasterToggle');
@@ -483,10 +501,18 @@ function findNearestCard(x, y) {
    設定UI（要件v8）: 画質=プリセットchip＋2スライダー、解説は「？」ポップアップ、
    常時表示するのは安全警告4件のみ、サンプルページのライブプレビュー
    ============================================================ */
-const DPI_MIN = 72, DPI_MAX = 400, Q_MIN = 60, Q_MAX = 95; // スライダー範囲（要件v8）
+const DPI_MIN = 72, DPI_MAX = 300, Q_MIN = 60, Q_MAX = 95; // スライダー範囲（要件v12: 上限を400→300に）
 const PREVIEW_RENDER_DPI = 300; // プレビュー表示用の描画解像度（原本・実物変換後とも。書き出し上限DPI_MAXとは別物・要件v10）
 const LOW_DPI_WARN = 90;      // これ以下で低解像度の安全警告①（最小相当）
 const RASTER_LIGHT_DPI = 150; // 画像化＋これ未満で「文字が読みにくい」追加警告③
+// 目標サイズから自動設定（要件v12・Phase 3-4）のエスカレーション段階の解像度境界。
+// 品質は全段この値で固定（要件v12・ユーザー決定）。①OFFは100dpiを下限に、
+// ②強力圧縮ONは200dpiから、③ONのまま最終的に DPI_MIN(72) まで下げる
+const AUTOFIT_QUALITY = 0.75;      // 全段で固定するJPEG品質
+const AUTOFIT_STAGE1_FLOOR = 100;  // ①OFFで下げてよい下限（これ未満は見た目に響くので使わない）
+const AUTOFIT_STAGE2_START = 200;  // ②強力圧縮ONの上限（画像化を無駄に大きくしない）
+const AUTOFIT_MARGIN = 0.95;       // 探索は目標の95%を狙う（概算の誤差で目標を超えにくくする＝「収めたい」意図を優先）
+const OVERHEAD_REF_DPI = 150;      // 共有オーバーヘッド推定に使う参照解像度（フォント量はdpiにほぼ依存しない）
 
 // プリセットchipを一度だけ描画（末尾に「カスタム」表示を添える）
 function renderPresetChips() {
@@ -671,6 +697,7 @@ function pvProgressHide(el) { el.hidden = true; }
 function refreshPreview() {
   const has = pages.length > 0;
   previewTune.hidden = !has;
+  updateAutofitBtn();   // ページの有無で「おまかせ」ボタンの活性が変わる
   if (!has) { pvSampleIdx = 0; return; }
   if (pvSampleIdx >= pages.length) pvSampleIdx = 0;
   sampleSel.innerHTML = pages.map((p, i) =>
@@ -730,7 +757,7 @@ function getPdflibDoc(srcIdx) {
 // 強力圧縮OFF時の実物プレビュー（要件v10）: 実際の書き出し(exportPdf)と同一処理で
 // サンプル1ページだけのPDFを作り、表示用300dpiの無圧縮PNGに描画する。
 // 戻り値: { blob: 表示用PNG, pageWidthPt: ズーム基準の紙幅pt, pdfBytes: 1ページPDFのバイト数（容量目安用） }
-async function renderRealSample(p, dpi, jpegQuality) {
+async function renderRealSample(p, dpi, jpegQuality, onProgress) {
   const srcDoc = await getPdflibDoc(p.srcIdx);
   const oneDoc = await PDFLib.PDFDocument.create();
   const [page] = await oneDoc.copyPages(srcDoc, [p.pageIndex]);   // 1ページだけ抽出
@@ -740,10 +767,10 @@ async function renderRealSample(p, dpi, jpegQuality) {
   }
   oneDoc.addPage(page);
   await recompressImages(oneDoc, { dpi, jpegQuality }, (done, total) => {
-    pvProgressShow(pvConvProg, pvConvLabel, 0.2 + 0.6 * (done / total)); // 画像n/m枚の実進捗（20〜80%）
+    if (onProgress) onProgress(0.2 + 0.6 * (done / total));       // 画像n/m枚の実進捗（20〜80%）
   });
   const bytes = await oneDoc.save({ useObjectStreams: true });    // 書き出しと同じ構造圧縮
-  pvProgressShow(pvConvProg, pvConvLabel, 0.85);                  // PDF生成完了→描画へ
+  if (onProgress) onProgress(0.85);                              // PDF生成完了→描画へ
   const tmpDoc = await pdfjsLib.getDocument({ data: bytes.slice() }).promise; // §12: pdf.jsへは必ず複製を渡す
   try {
     // 回転はPDFに焼き込み済みなので extraRotation=0。300dpi・PNG＝文字のくっきりさが正しく見える
@@ -765,16 +792,20 @@ async function runConvertedPreview() {
   pvConvWrap.classList.add('loading');
   pvProgressShow(pvConvProg, pvConvLabel, null);
   try {
-    let blob, widthPt, estBytes;
+    let blob, widthPt, sampleBytes, estTotal;
     if (settings.rasterize) {
-      // 強力圧縮ON: ページ丸ごと写真化（従来どおり＝実物とほぼ一致）
+      // 強力圧縮ON: ページ丸ごと写真化（従来どおり＝実物とほぼ一致）。ページ単位の画像なので共有分の重複なし
       const src = sources[p.srcIdx];
       const res = await rasterizeSample(src.pdfjsDoc, p.pageIndex, p.rotation, dpi, q, false);
-      blob = res.blob; widthPt = res.pageWidthPt; estBytes = res.blob.size;
+      blob = res.blob; widthPt = res.pageWidthPt; sampleBytes = res.blob.size;
+      estTotal = sampleBytes * pages.length;
     } else {
       // 強力圧縮OFF: 実際の書き出しと同一処理の1ページPDFを描画（実物プレビュー・要件v10）
-      const res = await renderRealSample(p, dpi, q);
-      blob = res.blob; widthPt = res.pageWidthPt; estBytes = res.pdfBytes;
+      const res = await renderRealSample(p, dpi, q, (r) => pvProgressShow(pvConvProg, pvConvLabel, r));
+      blob = res.blob; widthPt = res.pageWidthPt; sampleBytes = res.pdfBytes;
+      // 共有フォント等を1回だけ数える補正（要件v12・§7.7）＝「大きめに出る」バイアスを除く
+      const overhead = await getOverhead();
+      estTotal = offTotalEstimate(sampleBytes, overhead);
     }
     if (pvConvUrl) URL.revokeObjectURL(pvConvUrl);
     pvConvUrl = URL.createObjectURL(blob);
@@ -783,7 +814,7 @@ async function runConvertedPreview() {
     pvCfg.textContent = '（' + dpi + 'dpi・JPEG' + Math.round(q * 100) + '%）';
     pvOverlayCfg.textContent = '（' + dpi + 'dpi・JPEG' + Math.round(q * 100) + '%）';
     pvPageWidthPt = widthPt; applyPvZoom();
-    updateEstimate(estBytes);
+    updateEstimate(estTotal, sampleBytes);
   } catch (e) {
     console.warn('変換後プレビュー描画スキップ:', e);
     pvEstimate.textContent = 'このページはプレビューできませんでした（書き出しは可能です）';
@@ -796,13 +827,16 @@ async function runConvertedPreview() {
 }
 
 // 容量の目安。元ファイル（前）と圧縮後の見込み（後）を明示的に比べる。
-// 見込み＝サンプル1ページのバイト数×全ページ数（お便り＝画像主体で目安が当たる）
-function updateEstimate(convBytes) {
+// estTotal=補正済みの全体見込み（OFFは共有分を1回だけ数える・要件v12）／sampleBytes=サンプル1ページの変換結果
+function updateEstimate(estTotal, sampleBytes) {
   const nPages = pages.length;
   const originalBytes = sources.reduce((s, x) => s + x.bytes.length, 0);
-  const estTotal = convBytes * nPages;
   const pct = originalBytes ? Math.round(estTotal / originalBytes * 100) : null;
   const cls = (pct != null && pct <= 100) ? 'good' : 'over';
+  // 概算方法の説明（モード別）: ONはページ単位画像の合計、OFFは共有フォント等を1回だけ数える方式（v12）
+  const detail = settings.rasterize
+    ? 'サンプル1ページ ' + escapeHtml(fmtSize(sampleBytes)) + ' × 全' + nPages + 'ページ で概算'
+    : '全' + nPages + 'ページ分の概算（共有フォント等は1回分だけ数えて算出）';
   // v9: 大きな数字＋メーターで「元→後」を見せ場化（文言は要件§7.5の確定表現を維持）
   pvEstimate.innerHTML =
     '<span class="pv-from">元ファイル 約 ' + escapeHtml(fmtSize(originalBytes)) + '</span>'
@@ -814,11 +848,246 @@ function updateEstimate(convBytes) {
         ? '<span class="pv-meter"><span class="pv-meter-fill' + (cls === 'over' ? ' over' : '')
           + '" style="width:' + Math.min(100, pct) + '%"></span></span>'
         : '')
-    + '<span class="pv-est-detail">サンプル1ページ ' + escapeHtml(fmtSize(convBytes)) + ' × 全' + nPages + 'ページ で概算</span>';
+    + '<span class="pv-est-detail">' + detail + '</span>';
   pvNote.textContent = settings.rasterize
     ? '※強力圧縮ONの見え方・容量です（実際の書き出しとほぼ一致します）'
-    : '※実際の書き出しと同じ処理での見え方です（文字はくっきり残ります）。容量は1ページ分からの概算で、実際は同じかやや小さくなります';
+    : '※実際の書き出しと同じ処理での見え方です（文字はくっきり残ります）。容量は実際に近い目安で、多少前後します';
 }
+
+/* ============================================================
+   目標サイズから自動設定（要件v12・Phase 3-4）
+   - サンプル1ページを実際の書き出しと同じ処理で変換し「1ページ×全ページ数」で容量を概算
+     （既存の容量目安と同じ方式＝目安）。JPEG品質は AUTOFIT_QUALITY で全段固定
+   - 段階探索: ①強力圧縮OFF[現在→100dpi] → ②強力圧縮ON[200→100dpi] → ③ON[100→72dpi]。
+     各段で「目標に収まる中で最も高い解像度」を採る。どの段でも収まらなければ、測定した中で
+     最小の設定を提示する（強力圧縮が必ず縮むとは限らないため・要件v12のリスク対応）
+   - 容量はサンプル1ページ×全ページ数の概算（±1割前後）。精密さより素人が沼にはまらないことを優先
+   ============================================================ */
+let autofitRunning = false;
+let autofitProbes = 0;
+let autofitOverhead = null;   // 共有オーバーヘッド(bytes)の推定。null=未計測。ページ構成が変わると null に戻す
+
+function updateAutofitBtn() {
+  autofitBtn.disabled = autofitRunning || !(parseFloat(targetSizeInput.value) > 0) || !pages.length;
+}
+
+function autofitStep() {   // 進捗バーを1目盛進める（試行回数ベースの概算表示）
+  autofitProbes++;
+  autofitBar.style.width = Math.min(90, 5 + autofitProbes * 12) + '%';
+  autofitText.textContent = '計算中…（' + autofitProbes + '回目）';
+}
+
+// 指定ページ群を実書き出しと同じ手順（ソース単位でまとめてcopyPages→画像再圧縮→保存）で
+// 組み立て、バイト数だけを返す（PNG描画を省いて軽く）。共有リソースの重複を防ぐのは本番 exportPdf と同じ。
+async function realPagesBytes(pageList, dpi, jpegQuality) {
+  const outDoc = await PDFLib.PDFDocument.create();
+  const bySrc = {};                       // srcIdx -> ユニークな pageIndex 配列
+  for (const p of pageList) {
+    if (!bySrc[p.srcIdx]) bySrc[p.srcIdx] = [];
+    if (!bySrc[p.srcIdx].includes(p.pageIndex)) bySrc[p.srcIdx].push(p.pageIndex);
+  }
+  const copiedByKey = {};
+  for (const srcIdx of Object.keys(bySrc)) {
+    const srcDoc = await getPdflibDoc(+srcIdx);
+    const copied = await outDoc.copyPages(srcDoc, bySrc[srcIdx]);   // 1回でまとめて＝共有リソースを1つに集約
+    bySrc[srcIdx].forEach((pi, i) => { copiedByKey[srcIdx + ':' + pi] = copied[i]; });
+  }
+  for (const p of pageList) {
+    const page = copiedByKey[p.srcIdx + ':' + p.pageIndex];
+    if (p.rotation) {
+      const current = page.getRotation().angle || 0;
+      page.setRotation(PDFLib.degrees((current + p.rotation) % 360));
+    }
+    outDoc.addPage(page);
+  }
+  await recompressImages(outDoc, { dpi, jpegQuality }, null);
+  const bytes = await outDoc.save({ useObjectStreams: true });
+  return bytes.length;
+}
+
+// OFF時の全体見込み（要件v12）: 共有フォント等の固定分(overhead)を1回だけ数える。
+// total = 全ページ×1ページ分 − (ページ数−1)×共有分。従来の「1ページ×N」の大きめバイアスを除く。
+function offTotalEstimate(sampleBytes, overhead) {
+  const n = pages.length;
+  return Math.max(sampleBytes, Math.round(n * sampleBytes - (n - 1) * overhead));
+}
+
+// 共有オーバーヘッド(bytes)を1回だけ推定してキャッシュ（ページ構成が変わると null に戻して再計測）。
+// 1ページPDFと2ページPDF（なるべく同一ソースの別ページ）のサイズ差から共有分を分離: O ≈ 2·b1 − b2。
+async function estimateOverhead() {
+  const nPages = pages.length;
+  if (nPages < 2) return 0;                                 // 1ページなら重複問題なし
+  const p1 = pages[pvSampleIdx];
+  let p2 = pages.find((p, i) => i !== pvSampleIdx && p.srcIdx === p1.srcIdx); // 同一ソース優先
+  if (!p2) p2 = pages.find((p, i) => i !== pvSampleIdx);
+  if (!p2) return 0;
+  const b1 = await realPagesBytes([p1], OVERHEAD_REF_DPI, AUTOFIT_QUALITY);
+  const b2 = await realPagesBytes([p1, p2], OVERHEAD_REF_DPI, AUTOFIT_QUALITY);
+  const O = 2 * b1 - b2;                                     // = b1 −（1ページ増やす正味）＝共有分の推定
+  return Math.max(0, Math.min(b1, O));                      // 妥当域にクランプ（外れたら0＝従来の安全側に退避）
+}
+async function getOverhead() {
+  if (autofitOverhead == null) autofitOverhead = await estimateOverhead();
+  return autofitOverhead;
+}
+
+// サンプル1ページを指定モード・解像度で変換し、全ページ換算の概算バイト数を返す（品質は固定）
+async function autofitEstimate(rasterize, dpi) {
+  const p = pages[pvSampleIdx];
+  const nPages = pages.length;
+  if (rasterize) {                                          // 強力圧縮ON: ページ単位画像＝共有分の重複なし
+    const src = sources[p.srcIdx];
+    const r = await rasterizeSample(src.pdfjsDoc, p.pageIndex, p.rotation, dpi, AUTOFIT_QUALITY, false);
+    return r.blob.size * nPages;
+  }
+  const b1 = await realPagesBytes([p], dpi, AUTOFIT_QUALITY);
+  const overhead = await getOverhead();                     // 共有分を1回だけ数える補正（要件v12）
+  return offTotalEstimate(b1, overhead);
+}
+
+// 目標容量 targetBytes に収める設定を段階探索する。
+// 戻り値: { rasterize, dpi, est, reached }（reached=false は目標未達で最小設定を提示）
+async function autofitSearch(targetBytes) {
+  const cache = new Map();       // 'R:dpi' / 'N:dpi' -> 概算バイト数（同一測定の重複を防ぐ）
+  const candidates = [];         // 測定した全設定（未達時に最小を選ぶ用）
+  const clampDpi = (d) => Math.max(DPI_MIN, Math.min(DPI_MAX, Math.round(d)));
+  const roundStep = (d) => Math.max(DPI_MIN, Math.min(DPI_MAX, Math.round(d / 10) * 10));
+
+  async function measure(rasterize, dpi) {
+    dpi = clampDpi(dpi);
+    const key = (rasterize ? 'R:' : 'N:') + dpi;
+    if (cache.has(key)) return cache.get(key);
+    const est = await autofitEstimate(rasterize, dpi);
+    autofitStep();
+    cache.set(key, est);
+    candidates.push({ rasterize, dpi, est });
+    return est;
+  }
+
+  // 容量は解像度の約2乗で効く。2点からべき乗則で目標dpiを内挿予測する
+  function predictDpi(loDpi, loEst, hiDpi, hiEst, T) {
+    if (!(loEst > 0) || !(hiEst > 0) || loDpi === hiDpi) return Math.round((loDpi + hiDpi) / 2);
+    const k = Math.log(hiEst / loEst) / Math.log(hiDpi / loDpi);
+    if (!isFinite(k) || Math.abs(k) < 1e-3) return Math.round((loDpi + hiDpi) / 2);
+    const a = loEst / Math.pow(loDpi, k);
+    const dpi = Math.pow(T / a, 1 / k);
+    if (!isFinite(dpi)) return Math.round((loDpi + hiDpi) / 2);
+    return Math.max(loDpi, Math.min(hiDpi, dpi));
+  }
+
+  // ある段（mode, [loDpi,hiDpi]）で目標に収まる最大dpiを探す。収まらなければ null（次の段へ）
+  async function fitInStage(rasterize, loDpi, hiDpi, T) {
+    if (hiDpi < loDpi) return null;
+    const eHi = await measure(rasterize, hiDpi);
+    if (eHi <= T) return { rasterize, dpi: hiDpi, est: eHi };   // 最高画質で収まる
+    if (hiDpi === loDpi) return null;
+    const eLo = await measure(rasterize, loDpi);
+    if (eLo > T) return null;                                    // 下限でも収まらない→次の段へ
+    let dpi = roundStep(predictDpi(loDpi, eLo, hiDpi, eHi, T));
+    let e = await measure(rasterize, dpi);
+    if (e > T) {                                                 // 予測が上振れ→比例で1回補正
+      dpi = roundStep(dpi * Math.sqrt(T / e));
+      e = await measure(rasterize, dpi);
+    }
+    let guard = 0;                                               // まだ超過なら10dpiずつ下げる（下限手前まで・最大3回）
+    while (e > T && dpi - 10 >= loDpi && guard < 3) {
+      dpi = roundStep(dpi - 10);
+      e = await measure(rasterize, dpi);
+      guard++;
+    }
+    if (e > T) {                                                 // それでも超過なら段の下限を採る（eLo≤Tは確認済み）
+      dpi = loDpi; e = await measure(rasterize, dpi);
+      if (e > T) return null;
+    }
+    return { rasterize, dpi, est: e };
+  }
+
+  // ① 強力圧縮OFF: 現在の解像度を上限に、100dpiまで下げて探す（100未満は見た目に響くので使わない）
+  const ceiling1 = Math.min(DPI_MAX, Math.max(settings.dpi, AUTOFIT_STAGE1_FLOOR));
+  let r = await fitInStage(false, AUTOFIT_STAGE1_FLOOR, ceiling1, targetBytes);
+  if (r) return { ...r, reached: true };
+  // ② 強力圧縮ONへ切替: 200dpiから100dpiまで（画像化を無駄に大きくしない）
+  r = await fitInStage(true, AUTOFIT_STAGE1_FLOOR, AUTOFIT_STAGE2_START, targetBytes);
+  if (r) return { ...r, reached: true };
+  // ③ 強力圧縮ONのまま最後の手段: 100dpi→72dpi
+  r = await fitInStage(true, DPI_MIN, AUTOFIT_STAGE1_FLOOR, targetBytes);
+  if (r) return { ...r, reached: true };
+  // どの段でも収まらない→測定済みの中で最小の設定を提示（強力圧縮が逆に大きくなる場合の安全弁）
+  let best = candidates[0];
+  for (const c of candidates) if (c.est < best.est) best = c;
+  return { ...best, reached: false };
+}
+
+// 提案結果を設定に反映（トグル・スライダー・警告・プレビューを同期）
+function applyAutofit(res) {
+  settings.rasterize = res.rasterize;
+  settings.dpi = res.dpi;
+  settings.jpegQuality = AUTOFIT_QUALITY;
+  rasterToggle.checked = res.rasterize;   // 強力圧縮トグルUIも同期
+  syncQualityUI();                        // スライダー位置・数値・chip・安全警告（renderWarnings内包）を反映
+  schedulePreview('tune');                // 変換後プレビュー・容量目安を更新
+}
+
+function showAutofitResult(kind, html) {
+  autofitResult.className = 'autofit-result ' + kind;
+  autofitResult.innerHTML = html;   // 中身は定数＋数値のみ（ユーザー入力は数値化済み）＝XSS懸念なし
+  autofitResult.hidden = false;
+}
+
+async function runAutofit() {
+  if (autofitRunning || !pages.length) return;
+  const mb = parseFloat(targetSizeInput.value);
+  if (!(mb > 0)) { showAutofitResult('fail', '目標サイズを正しく入力してください（例: 8）。'); return; }
+  const targetBytes = mb * 1024 * 1024;
+  const originalBytes = sources.reduce((s, x) => s + x.bytes.length, 0);
+  if (targetBytes >= originalBytes) {
+    showAutofitResult('ok', '元ファイルは約' + fmtSize(originalBytes) + 'です。目標（約'
+      + fmtSize(targetBytes) + '）より小さいので、強く圧縮しなくても収まります。設定は変更していません。');
+    return;
+  }
+  autofitRunning = true;
+  autofitProbes = 0;
+  autofitBtn.disabled = true;
+  autofitResult.hidden = true;
+  autofitProgress.hidden = false;
+  autofitBar.style.width = '5%';
+  autofitText.textContent = '計算中…';
+  try {
+    // 探索は目標の95%を狙う（概算の誤差で目標を超えにくくする＝「収めたい」意図を優先・要件v12）
+    const res = await autofitSearch(targetBytes * AUTOFIT_MARGIN);
+    applyAutofit(res);
+    const modeLabel = res.rasterize
+      ? '強力圧縮ON・解像度' + res.dpi + 'dpi'
+      : '強力圧縮なし・解像度' + res.dpi + 'dpi';
+    const pct = originalBytes ? Math.round(res.est / originalBytes * 100) : null;
+    const pctStr = pct != null ? '（元の約' + pct + '%）' : '';
+    if (res.reached) {
+      showAutofitResult('ok',
+        '<strong>' + modeLabel + '・JPEG品質75%</strong>に設定しました。圧縮後の見込みは約 '
+        + fmtSize(res.est) + pctStr + '（目安）です。'
+        + (res.rasterize ? '強力圧縮ONのため文字の検索・コピーはできなくなります。' : '')
+        + '下のプレビューで見え方をご確認ください。');
+    } else {
+      showAutofitResult('fail',
+        '目標の約' + fmtSize(targetBytes) + 'までは小さくできませんでした。いちばん小さくできる<strong>'
+        + modeLabel + '</strong>（見込み 約' + fmtSize(res.est) + pctStr + '）に設定しました。'
+        + 'さらに小さくするには、ページを分けて書き出すか、JPEG品質スライダーを手動で下げてください。');
+    }
+  } catch (e) {
+    console.warn('目標サイズ探索に失敗:', e);
+    showAutofitResult('fail', 'このPDFでは自動設定を計算できませんでした。お手数ですが、スライダーで手動調整してください。');
+  } finally {
+    autofitProgress.hidden = true;
+    autofitRunning = false;
+    updateAutofitBtn();
+  }
+}
+
+autofitBtn.addEventListener('click', runAutofit);
+targetSizeInput.addEventListener('input', updateAutofitBtn);
+targetSizeInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !autofitBtn.disabled) { e.preventDefault(); runAutofit(); }
+});
 
 /* ---- プレビューのズーム＆パン（既定100%・スライダーで拡大縮小・マウスドラッグでパン・左右同期） ---- */
 function applyPvZoom() {
@@ -1585,6 +1854,9 @@ async function renderPreview(bytes) {
 function invalidateExport() {
   lastExport = null;
   if (results) results.hidden = true;
+  // ページ構成・容量が変わると自動設定の概算は古くなるため、提案メッセージを消し、共有分の推定も破棄
+  if (autofitResult) autofitResult.hidden = true;
+  autofitOverhead = null;
 }
 
 function fmtSize(bytes) {
@@ -1613,6 +1885,11 @@ resetBtn.addEventListener('click', () => {
   if (pvConvUrl) { URL.revokeObjectURL(pvConvUrl); pvConvUrl = null; }
   pvOrig.removeAttribute('src'); pvConv.removeAttribute('src');
   pvEstimate.textContent = ''; pvNote.textContent = ''; pvCfg.textContent = '';
+  // 目標サイズから自動設定の入力・結果・共有分推定もクリア
+  targetSizeInput.value = '';
+  autofitResult.hidden = true;
+  autofitProgress.hidden = true;
+  autofitOverhead = null;
   updateStatus();
   renderGrid();
 });

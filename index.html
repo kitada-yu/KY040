@@ -75,17 +75,38 @@
             <span class="slider-name">解像度<span class="slider-sub" id="dpiSub"></span></span>
             <span class="slider-val" id="dpiVal"></span>
           </div>
-          <input type="range" class="slider" id="dpiSlider" min="72" max="400" step="1" value="150" aria-label="解像度（dpi）">
+          <input type="range" class="slider" id="dpiSlider" min="70" max="300" step="10" value="150" aria-label="解像度（dpi）">
         </div>
         <div class="slider-row">
           <div class="slider-head">
             <span class="slider-name">JPEG品質<span class="slider-sub" id="qSub"></span></span>
             <span class="slider-val" id="qVal"></span>
           </div>
-          <input type="range" class="slider" id="qSlider" min="60" max="95" step="1" value="75" aria-label="JPEG品質（%）">
+          <input type="range" class="slider" id="qSlider" min="60" max="95" step="5" value="75" aria-label="JPEG品質（%）">
         </div>
         <p class="quality-textnote" id="qualityTextNote" hidden></p>
         <div class="raster-note" id="qualityWarn" hidden></div>
+      </div>
+
+      <hr class="divider">
+
+      <!-- 目標サイズから自動設定（要件v12・Phase 3-4）: 目標容量を入れると解像度/強力圧縮を自動で提案 -->
+      <div class="setting-row">
+        <div class="setting-label">
+          <span class="label-main"><span>目標サイズから自動設定</span><button type="button" class="help-btn" data-help="autofit" aria-label="目標サイズから自動設定の説明">?</button></span>
+        </div>
+        <p class="autofit-lead">「○MBくらいに収めたい」というとき、スライダーを自分で動かす代わりに、目標サイズを入れて「おまかせ」を押すと、いちばん画質のよい設定を自動で探します（容量は目安です）。</p>
+        <div class="autofit-row">
+          <label class="autofit-inlabel" for="targetSizeInput">目標サイズ</label>
+          <input type="number" id="targetSizeInput" class="autofit-input" min="0.1" step="0.1" inputmode="decimal" placeholder="例: 8" aria-label="目標サイズ（MB）">
+          <span class="autofit-unit">MB</span>
+          <button type="button" id="autofitBtn" class="autofit-btn" disabled>おまかせで設定</button>
+        </div>
+        <div class="autofit-progress" id="autofitProgress" hidden>
+          <div class="progress-track"><div class="progress-bar" id="autofitBar"></div></div>
+          <div class="progress-text" id="autofitText">計算中…</div>
+        </div>
+        <div class="autofit-result" id="autofitResult" hidden></div>
       </div>
 
       <hr class="divider">
@@ -102,7 +123,7 @@
       <div class="setting-row">
         <div class="setting-label">
           <span class="label-main"><label class="label-toggle" for="lockToggle">発行版として書き出す（編集をロック）</label><button type="button" class="help-btn" data-help="lock" aria-label="発行版についての説明">?</button></span>
-          <span class="toggle"><input type="checkbox" id="lockToggle"><span class="track"></span></span>
+          <span class="toggle"><input type="checkbox" id="lockToggle" checked><span class="track"></span></span>
         </div>
         <div class="raster-note" id="lockWarn" hidden></div>
       </div>

@@ -230,6 +230,37 @@ input[type=range].slider::-moz-range-track { height: 5px; border-radius: 999px; 
 }
 .raster-suboption .setting-label { font-weight: 500; }
 
+/* 目標サイズから自動設定（要件v12・Phase 3-4） */
+.autofit-lead {
+  font-size: var(--fs-body); color: var(--text-secondary); line-height: 1.55; margin: 8px 2px 0;
+}
+.autofit-row {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 10px;
+}
+.autofit-inlabel { font-size: var(--fs-body); color: var(--text-secondary); }
+.autofit-input {
+  width: 84px; padding: 8px 10px; font: inherit; font-size: var(--fs-label);
+  font-variant-numeric: tabular-nums; text-align: right;
+  border: 1px solid var(--border-strong); border-radius: 6px; background: var(--surface-2); color: var(--text-primary);
+}
+.autofit-unit { font-size: var(--fs-label); color: var(--text-muted); }
+.autofit-btn {
+  margin-left: auto; padding: 8px 14px; font-size: var(--fs-label); font-weight: 600;
+  border: 1px solid var(--accent); border-radius: var(--radius);
+  background: var(--accent-bg); color: var(--accent-strong); cursor: pointer;
+}
+.autofit-btn:hover:not(:disabled) { background: var(--accent); color: var(--on-accent); }
+.autofit-btn:disabled { opacity: 0.45; cursor: default; }
+.autofit-progress { margin-top: 10px; }
+.autofit-result {
+  margin-top: 10px; padding: 9px 11px; border-radius: 6px; border: 1px solid;
+  font-size: var(--fs-body); line-height: 1.55;
+}
+.autofit-result.ok   { color: var(--tip-keep);    background: var(--ok-bg);   border-color: var(--ok-border); }
+.autofit-result.warn { color: var(--warn-text);   background: var(--warn-bg); border-color: var(--warn-border); }
+.autofit-result.fail { color: var(--danger-text); background: var(--warn-bg); border-color: var(--warn-border); }
+.autofit-result strong { font-weight: 700; }
+
 /* 書き出しアクション + 進捗 */
 .export-actions { margin-top: 2px; }
 .export-btn {
