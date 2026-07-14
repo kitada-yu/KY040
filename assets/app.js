@@ -1656,7 +1656,7 @@ async function recompressCmykViaPdfjs(doc, cmykTargets, placements, docMaxPageLo
   if (!cmykTargets.length) return;
   const N = PDFLib.PDFName.of;
   const mini = await PDFLib.PDFDocument.create();
-  const meta = [];   // {ref, origLen, pageNum}
+  const meta = [];   // {ref, origLen, pageNum, imgRef, decodeNums}
   for (const [ref, stream] of cmykTargets) {
     try {
       const orig = stream.getContents();
@@ -1665,25 +1665,32 @@ async function recompressCmykViaPdfjs(doc, cmykTargets, placements, docMaxPageLo
       const scale = neededScale(ref, nativeW, nativeH, placements, docMaxPageLongPt, dpi);
       const w = Math.max(1, Math.round(nativeW * scale));   // 出力(縮小後)サイズ＝ページ寸法にする
       const h = Math.max(1, Math.round(nativeH * scale));   // →巨大ページを作らずに済む
-      const img = await mini.embedJpg(orig);                // 生バイトはそのまま。W/H/BPC/CMYKを設定
-      const emb = mini.context.lookup(img.ref);
-      const srcDecode = stream.dict.lookup(N('Decode'));    // 色反転指定を「元と完全一致」させる（二重反転防止）
+      // 元画像の色反転指定(/Decode)を控える。embedJpgはAdobe系CMYKに勝手に[1 0 1 0…]を付けるため、
+      // あとで「元と完全一致」させる（無ければ削除）＝二重反転（色化け）を防ぐ。
+      const srcDecode = stream.dict.lookup(N('Decode'));
+      let decodeNums = null;
       if (srcDecode && typeof srcDecode.size === 'function') {
-        const nums = [];
-        for (let k = 0; k < srcDecode.size(); k++) nums.push(srcDecode.get(k).asNumber());
-        emb.dict.set(N('Decode'), mini.context.obj(nums));
-      } else {
-        emb.dict.delete(N('Decode'));
+        decodeNums = [];
+        for (let k = 0; k < srcDecode.size(); k++) decodeNums.push(srcDecode.get(k).asNumber());
       }
+      const img = await mini.embedJpg(orig);                // 生バイトはそのまま。W/H/BPC/CMYKを設定
       const page = mini.addPage([w, h]);
       page.drawImage(img, { x: 0, y: 0, width: w, height: h });
-      meta.push({ ref, origLen: orig.length, pageNum: mini.getPageCount() });
+      meta.push({ ref, origLen: orig.length, pageNum: mini.getPageCount(), imgRef: img.ref, decodeNums });
     } catch (e) {
       console.warn('CMYK画像の準備スキップ:', e);
       tick();   // 準備失敗も進捗を進める（元のまま＝色は正しい）
     }
   }
   if (!meta.length) return;
+  // embedJpgは画像ストリームを遅延登録する。flushで確定させてから /Decode を元と一致させる（重要：色反転防止）
+  await mini.flush();
+  for (const m of meta) {
+    const emb = mini.context.lookup(m.imgRef);
+    if (!emb || !emb.dict) continue;
+    if (m.decodeNums) emb.dict.set(N('Decode'), mini.context.obj(m.decodeNums)); // 元と同じ反転指定に合わせる
+    else emb.dict.delete(N('Decode'));                                           // 元は無し→embedJpgが付けた[1 0 1 0…]を除去
+  }
   const miniBytes = await mini.save({ useObjectStreams: true });
   const pdfjsDoc = await pdfjsLib.getDocument({ data: miniBytes.slice() }).promise; // §12: 複製を渡す
   try {
@@ -1709,14 +1716,14 @@ async function recompressCmykViaPdfjs(doc, cmykTargets, placements, docMaxPageLo
           doc.context.assign(m.ref, newStream);
         }
       } catch (e) {
-        console.warn('CMYK画像の再圧縮スキップ:', e);       // 失敗時は元のまま＝色は正しい
+        console.warn('CMYK画像の再圧縮スキップ:', e);
       } finally {
         if (canvas) { canvas.width = 0; canvas.height = 0; }
         tick();
       }
     }
   } finally {
-    pdfjsDoc.destroy();   // 一時ドキュメントは即破棄（メモリ・§12）
+    pdfjsDoc.destroy();
   }
 }
 
