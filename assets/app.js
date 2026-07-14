@@ -61,7 +61,8 @@ const HELP = {
   preview: {
     title: 'プレビューの見かた',
     html: '<p>選んだサンプルページの<strong>原本</strong>（左）と<strong>変換後</strong>（右）を見比べられます。'
-        + 'スライダーを動かすと変換後がすぐ更新されます。</p>'
+        + 'スライダーを動かすと変換後がすぐ更新されます。'
+        + '<strong>「左右に並べて比較」と「重ねてスライダーで比較」の2つの見かた</strong>から選べます。</p>'
         + '<p>強力圧縮OFFのときの変換後は、<strong>実際の書き出しと同じ処理</strong>'
         + '（写真だけを圧縮し、文字はそのまま）で作った実物の見え方です。'
         + '強力圧縮ONのときはページ全体を画像化した見え方です（こちらも実物とほぼ一致）。</p>'
@@ -159,6 +160,19 @@ const pvNote         = document.getElementById('pvNote');
 const pvZoomSlider   = document.getElementById('pvZoom');
 const pvZoomValEl    = document.getElementById('pvZoomVal');
 const pvFitBtn       = document.getElementById('pvFitBtn');
+// プレビュー比較モード（スライダーオーバーレイ）
+const pvSplitEl      = document.getElementById('pvSplit');
+const pvModeSplitBtn = document.getElementById('pvModeSplitBtn');
+const pvModeOverlayBtn = document.getElementById('pvModeOverlayBtn');
+const pvOverlay      = document.getElementById('pvOverlay');
+const pvOverlayWrap  = document.getElementById('pvOverlayWrap');
+const pvOverlayStage = document.getElementById('pvOverlayStage');
+const pvOverlayClip  = document.getElementById('pvOverlayClip');
+const pvOverlayHandle = document.getElementById('pvOverlayHandle');
+const pvOverlayOrig  = document.getElementById('pvOverlayOrig');
+const pvOverlayConv  = document.getElementById('pvOverlayConv');
+const pvOverlayCfg   = document.getElementById('pvOverlayCfg');
+const pvOverlayProg  = document.getElementById('pvOverlayProg');
 // ？ポップアップ（共有<dialog>）
 const helpPop        = document.getElementById('helpPop');
 const helpPopTitle   = document.getElementById('helpPopTitle');
@@ -614,6 +628,8 @@ let pvSampleIdx = 0;       // 選択中サンプル（pages[]の添字）
 let pvOrigUrl = null, pvConvUrl = null;
 let pvRendering = false, pvPendingTimer = null;
 let pvPageWidthPt = 0, pvSyncing = false;   // ズーム基準の紙幅(pt)・左右スクロール同期ガード
+let pvMode = 'split';      // 'split' または 'overlay'
+let pvHandlePct = 50;      // オーバーレイモードのハンドル位置（0..100%）
 
 // 1ページをCanvasに描画してBlob化（本番 exportRasterized と同一計算・回転/白背景/面積クランプ）
 async function rasterizeSample(pdfjsDoc, pageIndex, extraRotation, dpi, jpegQuality, asPng) {
@@ -681,6 +697,7 @@ async function renderOriginal() {
     if (pvOrigUrl) URL.revokeObjectURL(pvOrigUrl);
     pvOrigUrl = URL.createObjectURL(res.blob);
     pvOrig.src = pvOrigUrl;
+    pvOverlayOrig.src = pvOrigUrl;
     pvPageWidthPt = res.pageWidthPt; applyPvZoom();   // 紙幅を確定してズーム適用（既定100%）
   } catch (e) {
     console.warn('原本プレビュー描画スキップ:', e);
@@ -762,7 +779,9 @@ async function runConvertedPreview() {
     if (pvConvUrl) URL.revokeObjectURL(pvConvUrl);
     pvConvUrl = URL.createObjectURL(blob);
     pvConv.src = pvConvUrl;
+    pvOverlayConv.src = pvConvUrl;
     pvCfg.textContent = '（' + dpi + 'dpi・JPEG' + Math.round(q * 100) + '%）';
+    pvOverlayCfg.textContent = '（' + dpi + 'dpi・JPEG' + Math.round(q * 100) + '%）';
     pvPageWidthPt = widthPt; applyPvZoom();
     updateEstimate(estBytes);
   } catch (e) {
@@ -809,6 +828,8 @@ function applyPvZoom() {
     const w = (pvPageWidthPt * z) + 'px';
     pvOrig.style.width = w;
     pvConv.style.width = w;
+    pvOverlayOrig.style.width = w;
+    pvOverlayConv.style.width = w;
   }
 }
 pvZoomSlider.addEventListener('input', applyPvZoom);
@@ -857,6 +878,51 @@ function linkPvScroll(from, to) {
 }
 linkPvScroll(pvOrigWrap, pvConvWrap);
 linkPvScroll(pvConvWrap, pvOrigWrap);
+
+// プレビュー比較モード（左右並び↔スライダーオーバーレイ）
+function selectPvMode(mode) {
+  pvMode = mode;
+  const isOverlay = mode === 'overlay';
+  pvModeSplitBtn.classList.toggle('active', !isOverlay);
+  pvModeOverlayBtn.classList.toggle('active', isOverlay);
+  pvModeSplitBtn.setAttribute('aria-selected', String(!isOverlay));
+  pvModeOverlayBtn.setAttribute('aria-selected', String(isOverlay));
+  pvSplitEl.hidden = isOverlay;
+  pvOverlay.hidden = !isOverlay;
+  if (isOverlay) applyPvZoom(); // 非表示中は幅0のため再適用
+}
+pvModeSplitBtn.addEventListener('click', () => selectPvMode('split'));
+pvModeOverlayBtn.addEventListener('click', () => selectPvMode('overlay'));
+
+// オーバーレイモード: スライダーハンドル操作（ドラッグ・キーボード）
+function setHandlePct(pct) {
+  pvHandlePct = Math.max(0, Math.min(100, pct));
+  pvOverlayClip.style.width = pvHandlePct + '%';
+  pvOverlayHandle.style.left = pvHandlePct + '%';
+  pvOverlayHandle.setAttribute('aria-valuenow', String(Math.round(pvHandlePct)));
+}
+function pctFromClientX(clientX) {
+  const r = pvOverlayStage.getBoundingClientRect();
+  return ((clientX - r.left) / r.width) * 100;
+}
+pvOverlayHandle.addEventListener('pointerdown', (e) => {
+  e.stopPropagation();
+  e.preventDefault();
+  try { pvOverlayHandle.setPointerCapture(e.pointerId); } catch (_) {}
+  const move = (ev) => setHandlePct(pctFromClientX(ev.clientX));
+  const up = () => {
+    pvOverlayHandle.removeEventListener('pointermove', move);
+    pvOverlayHandle.removeEventListener('pointerup', up);
+  };
+  pvOverlayHandle.addEventListener('pointermove', move);
+  pvOverlayHandle.addEventListener('pointerup', up);
+});
+pvOverlayHandle.addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowLeft') setHandlePct(pvHandlePct - 5);
+  else if (e.key === 'ArrowRight') setHandlePct(pvHandlePct + 5);
+});
+enablePanDrag(pvOverlayWrap);
+setHandlePct(50);   // 初期位置
 
 /* ============================================================
    不要情報の削除（検証済み: 方法C。参照を辿って本体を削除し trailer 参照も外す）

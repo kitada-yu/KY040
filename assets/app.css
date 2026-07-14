@@ -325,7 +325,76 @@ input[type=range].pv-zoom::-moz-range-track { background: #43464d; }
 .deck-help { margin-left: auto; border-color: #4a4d54; color: var(--deck-ink-2); background: none; }
 .deck-help:hover, .deck-help:focus-visible { color: var(--deck-ink); border-color: var(--deck-ink-2); background: none; }
 
+/* プレビュー比較モード切替タブ（左右並び↔スライダー）。.tabs よりやや小さいセグメント型 */
+.pv-mode-tabs {
+  flex: none; display: flex; gap: 2px; padding: 3px;
+  background: rgba(67, 70, 77, 0.5); border-radius: 8px;
+  margin: 0 18px; color: var(--deck-ink-2);
+}
+.pv-mode-tab {
+  flex: 1; min-width: 120px; padding: 6px 11px; border: none; background: none;
+  border-radius: 6px; color: var(--deck-ink-2); font-size: var(--fs-cap);
+  font-weight: 600; transition: color .12s, background .12s;
+}
+.pv-mode-tab:hover:not(.active) { color: var(--deck-ink); }
+.pv-mode-tab.active { background: #43464d; color: var(--deck-ink); }
+
 .pv-split { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 16px; padding: 0 18px; min-height: 0; }
+
+/* オーバーレイ（スライダー比較）モード */
+.pv-overlay {
+  flex: 1; display: flex; flex-direction: column; min-height: 0; padding: 0 18px;
+}
+.pv-overlay-wrap {
+  flex: 1; position: relative; background: var(--deck-well);
+  border: 1px solid var(--deck-border); border-radius: 10px;
+  overflow: auto; cursor: grab; overscroll-behavior: contain;
+}
+.pv-overlay-wrap.grabbing { cursor: grabbing; }
+.pv-overlay-stage {
+  position: relative; width: fit-content; height: fit-content;
+  margin: 14px; user-select: none;
+}
+.pv-overlay-base {
+  display: block; height: auto; max-width: none; background: #fff;
+  box-shadow: var(--shadow-paper); pointer-events: none; -webkit-user-drag: none;
+}
+.pv-overlay-clip {
+  position: absolute; top: 0; left: 0; height: 100%; overflow: hidden;
+}
+.pv-overlay-top {
+  display: block; height: auto; max-width: none; background: #fff;
+  box-shadow: var(--shadow-paper); pointer-events: none; -webkit-user-drag: none;
+}
+.pv-overlay-handle {
+  position: absolute; top: 0; height: 100%; cursor: col-resize;
+  width: 8px; transform: translateX(-50%); background: rgba(59,116,184,.8);
+  box-shadow: 0 0 6px rgba(255,255,255,.5);
+  display: flex; align-items: center; justify-content: center;
+  user-select: none; -webkit-user-select: none;
+  transition: background .12s; z-index: 10;
+}
+.pv-mode-tab.active { 
+  background: var(--accent);           /* 青 */
+  color: var(--on-accent);             /* 白 */
+  box-shadow: 0 2px 6px rgba(0,0,0,.3); /* 影で立体感 */
+}
+.pv-overlay-grip {
+  position: absolute; left: -23px; font-size: 30px; color: rgba(255,0,214,.95);
+  font-weight: bold;
+  pointer-events: none; white-space: nowrap;
+}
+.pv-overlay-cap {
+  position: absolute; top: 8px; font-size: var(--fs-cap);
+  font-weight: 700; color: rgba(255,255,255,.8);
+  pointer-events: none; z-index: 5; letter-spacing: .08em;
+}
+.pv-overlay-cap-l { left: 10px; }
+.pv-overlay-cap-r { right: 10px; text-align: right; }
+.pv-overlay-progress {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+}
+
 .pv-pane { margin: 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .pv-cap-title { font-size: var(--fs-cap); font-weight: 700; color: var(--deck-ink); margin-bottom: 6px; letter-spacing: .08em; }
 .pv-cap-cfg { font-weight: 400; color: var(--deck-ink-2); letter-spacing: 0; }
@@ -473,7 +542,9 @@ dialog.help-pop::backdrop { background: var(--overlay); }
   .deck { min-height: 0; }
   .preview-tune { display: block; }
   .pv-split { display: grid; grid-template-columns: 1fr 1fr; padding: 0 14px; }
+  .pv-overlay { padding: 0 14px; }
   .pv-imgwrap { height: 52vh; flex: none; }
+  .pv-overlay-wrap { height: 52vh; }
   .view-pages { height: auto; overflow: visible; }
   .deck-empty { padding: 3rem 1.5rem; }
   .preview-tune[hidden] + .deck-empty { display: flex; }
@@ -481,6 +552,8 @@ dialog.help-pop::backdrop { background: var(--overlay); }
 @media (max-width: 600px) {
   .pv-split { grid-template-columns: 1fr; }
   .pv-imgwrap { height: 62vh; }
+  .pv-overlay-wrap { height: 62vh; }
+  .pv-mode-tabs { margin: 0 14px; }
   .tabs { margin-left: 0; width: 100%; }
   .tab { flex: 1; }
 }
