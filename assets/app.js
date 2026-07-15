@@ -268,24 +268,28 @@ fileInput.addEventListener('change', async (e) => {
     }
     const crumb = '「' + file.name + '」の読み込み';
     markStage(crumb);
+    let pdfjsDoc = null;   // 保持できなかった場合に finally で確実に destroy するため外に出す
     try {
       const buf = await file.arrayBuffer();
       const bytes = new Uint8Array(buf);
       const srcIdx = sources.length;
       // detached ArrayBuffer 対策: pdf.js には複製を渡す（要件§12）
       // isEvalSupported:false = 悪意あるPDFのフォント描画による任意JS実行(CVE-2024-4367)の緩和。全getDocumentに付与
-      const pdfjsDoc = await pdfjsLib.getDocument({ data: bytes.slice(), isEvalSupported: false }).promise;
+      pdfjsDoc = await pdfjsLib.getDocument({ data: bytes.slice(), isEvalSupported: false }).promise;
       // 編集ロック済みPDF（本ツールの発行版を含む・オーナーパスワードのみの暗号化）は
       // pdf.jsでは開けてしまうが、書き出し時のpdf-lib読込で必ず失敗する。
       // 権限情報の有無で先に検出し、このファイルだけスキップする（要件§9・§7.6）
       const perms = await pdfjsDoc.getPermissions();
       if (perms !== null) {
-        pdfjsDoc.destroy();
         skipMsgs.push('「' + file.name + '」は編集がロックされたPDF（発行版やパスワード保護）のため追加できません。元の編集用PDFをお使いください');
-        continue;
+        continue;   // finally で pdfjsDoc を破棄
       }
-      sources.push({ name: file.name, bytes, pdfjsDoc });
-      for (let i = 0; i < pdfjsDoc.numPages; i++) {
+      // sources は tombstone 方式（srcIdx は振り直さない）。ページ全削除時に pruneSources で
+      // freed=true にして pdfjsDoc/bytes/pdflibPromise を解放するため、形状を固定して生成する
+      sources.push({ name: file.name, bytes, pdfjsDoc, pdflibPromise: null, freed: false });
+      const keptDoc = pdfjsDoc;
+      pdfjsDoc = null;   // sources に保持したので finally では破棄しない
+      for (let i = 0; i < keptDoc.numPages; i++) {
         const key = 'p' + (keyCounter++);
         pages.push({ key, srcIdx, pageIndex: i, rotation: 0 });
         // サムネイルはここでは描画しない。renderGrid が「画面に見えたカード」だけを
@@ -295,6 +299,8 @@ fileInput.addEventListener('change', async (e) => {
       console.error('読み込み失敗:', file.name, err);
       skipMsgs.push('「' + file.name + '」を読み込めませんでした（破損またはパスワード保護の可能性）');
     } finally {
+      // getPermissions失敗・ロック検出スキップ・その他の失敗で保持しなかったdocを確実に解放（A-2）
+      if (pdfjsDoc) { try { pdfjsDoc.destroy(); } catch (_) {} }
       clearStage(crumb);
     }
   }
@@ -324,7 +330,9 @@ async function pumpThumbQueue() {
   try {
     while (thumbQueue.length) {
       const job = thumbQueue.shift();
-      if (!sources[job.srcIdx]) continue;                       // リセット後の残骸は捨てる
+      const src = sources[job.srcIdx];
+      if (!src || !src.pdfjsDoc) continue;                      // リセット/解放後の残骸は捨てる
+      if (!pages.some(pg => pg.key === job.key)) continue;      // 既に削除されたページは描画しない（A-4: URLリーク防止）
       if (thumbCache[job.key]) { updateThumbInGrid(job.key); continue; }
       await renderThumb(job.key, job.srcIdx, job.pageIndex);    // 1枚ずつ＝ピークを1ページ分に抑える
     }
@@ -358,10 +366,14 @@ function updateThumbInGrid(key) {
 }
 
 async function renderThumb(key, srcIdx, pageIndex) {
+  const src = sources[srcIdx];
+  if (!src || !src.pdfjsDoc) return;                            // 解放済みソースは描画しない
   const crumb = 'サムネイル作成（' + (pageIndex + 1) + 'ページ目）';
   markStage(crumb);
   try {
-    thumbCache[key] = await renderPdfThumb(sources[srcIdx].pdfjsDoc, pageIndex, THUMB_SCALE);
+    const url = await renderPdfThumb(src.pdfjsDoc, pageIndex, THUMB_SCALE);
+    if (!pages.some(pg => pg.key === key)) { URL.revokeObjectURL(url); return; } // 描画中に削除された（A-4）
+    thumbCache[key] = url;
     updateThumbInGrid(key);
   } catch (err) {
     console.warn('サムネイル生成失敗:', key, err);
@@ -380,11 +392,32 @@ async function renderPdfThumb(pdfjsDoc, pageIndex, scale) {
   return URL.createObjectURL(blob);
 }
 
+// 元ファイルの合計バイト数（tombstone方式で解放済みソースは bytes=null なので0扱い）。
+// 容量目安・上限判定・削減率の分母に共通で使う（従来4箇所に重複していた reduce）
+function totalSourceBytes() {
+  return sources.reduce((s, x) => s + (x.bytes ? x.bytes.length : 0), 0);
+}
+
+// あるソースの全ページが削除されたら、その元データ（pdf.jsドキュメント・バイト列・pdf-libキャッシュ）を解放する。
+// srcIdx は振り直さない（tombstone）。name だけは残す（defaultOutName 用・数十バイトで無害）
+function pruneSources() {
+  const used = new Set(pages.map(p => p.srcIdx));
+  sources.forEach((s, i) => {
+    if (s.freed || used.has(i)) return;
+    s.freed = true;
+    try { if (s.pdfjsDoc) s.pdfjsDoc.destroy(); } catch (_) {}   // ワーカー側メモリを解放（非同期・待たない）
+    s.pdfjsDoc = null;
+    s.bytes = null;
+    s.pdflibPromise = null;
+  });
+}
+
 function updateStatus() {
-  if (!sources.length) {
+  const live = sources.filter(s => !s.freed).length;
+  if (!live) {
     statusText.textContent = 'ファイルを選択してください（複数選択で結合できます）';
   } else {
-    statusText.textContent = sources.length + '個のファイル / 合計' + pages.length + 'ページ';
+    statusText.textContent = live + '個のファイル / 合計' + pages.length + 'ページ';
   }
   resetBtn.disabled = sources.length === 0;
 }
@@ -392,7 +425,7 @@ function updateStatus() {
 // 上限超過バナー（要件§9）。ボタンは無効化しない
 function checkLimits() {
   const totalPages = pages.length;
-  const totalBytes = sources.reduce((s, x) => s + x.bytes.length, 0);
+  const totalBytes = totalSourceBytes();
   if (totalPages > LIMITS.dangerPages || totalBytes > LIMITS.dangerBytes) {
     banner.className = 'banner danger';
     banner.textContent = '推奨上限を超えています。特にスマートフォンでは処理に失敗する可能性があります';
@@ -472,7 +505,10 @@ grid.addEventListener('click', (e) => {
     if (p) { p.rotation = (p.rotation + 90) % 360; invalidateExport(); renderGrid(); }
   } else if (action === 'delete') {
     pages = pages.filter(x => x.key !== key);
+    const qi = thumbQueue.findIndex(j => j.key === key);
+    if (qi >= 0) thumbQueue.splice(qi, 1);                                                    // 生成待ちも取り消す（A-4）
     if (thumbCache[key]) { URL.revokeObjectURL(thumbCache[key]); delete thumbCache[key]; }   // 画像も解放
+    pruneSources();                                                                          // 全ページ消えたソースの元データを解放（A-1）
     invalidateExport(); updateStatus(); renderGrid(); checkLimits();
   } else if (action === 'up') {
     movePage(key, -1);
@@ -887,6 +923,7 @@ function schedulePreview(cause) {
 // copyPages はコピー元を変更しないためキャッシュ共有は安全。「すべてクリア」で sources ごと破棄される
 function getPdflibDoc(srcIdx) {
   const src = sources[srcIdx];
+  if (!src || !src.bytes) return Promise.reject(new Error('解放済みソース')); // 呼び出し元は全て catch あり
   if (!src.pdflibPromise) {
     src.pdflibPromise = PDFLib.PDFDocument.load(src.bytes)
       .catch(e => { src.pdflibPromise = null; throw e; }); // 失敗を固定化せず次回に再試行
@@ -977,7 +1014,7 @@ async function runConvertedPreview() {
 // estTotal=補正済みの全体見込み（OFFは共有分を1回だけ数える・要件v12）／sampleBytes=サンプル1ページの変換結果
 function updateEstimate(estTotal, sampleBytes) {
   const nPages = pages.length;
-  const originalBytes = sources.reduce((s, x) => s + x.bytes.length, 0);
+  const originalBytes = totalSourceBytes();
   const pct = originalBytes ? Math.round(estTotal / originalBytes * 100) : null;
   const cls = (pct != null && pct <= 100) ? 'good' : 'over';
   // 概算方法の説明（モード別）: ONはページ単位画像の合計、OFFは共有フォント等を1回だけ数える方式（v12）
@@ -1190,7 +1227,7 @@ async function runAutofit() {
   const mb = parseFloat(targetSizeInput.value);
   if (!(mb > 0)) { showAutofitResult('fail', '目標サイズを正しく入力してください（例: 8）。'); return; }
   const targetBytes = mb * 1024 * 1024;
-  const originalBytes = sources.reduce((s, x) => s + x.bytes.length, 0);
+  const originalBytes = totalSourceBytes();
   if (targetBytes >= originalBytes) {
     showAutofitResult('ok', '元ファイルは約' + fmtSize(originalBytes) + 'です。目標（約'
       + fmtSize(targetBytes) + '）より小さいので、強く圧縮しなくても収まります。設定は変更していません。');
@@ -2015,7 +2052,7 @@ exportBtn.addEventListener('click', async () => {
   progressText.textContent = '書き出し中…';
   markStage('書き出し');
   try {
-    const origTotal = sources.reduce((s, x) => s + x.bytes.length, 0);
+    const origTotal = totalSourceBytes();
     let bytes = await exportPdf(settings, (d, t) => showProgress(d, t));
     // 発行版=編集ロック（要件§7.6）。失敗しても書き出し自体は成立させ、結果表示で正直に伝える
     let lockState = null; // null=OFF / 'locked'=ロック済み / 'failed'=かけられず通常のまま
@@ -2061,7 +2098,8 @@ function hideProgress() {
 }
 
 function defaultOutName() {
-  const first = sources[0] ? sources[0].name : 'output';
+  const live = sources.find(s => !s.freed);   // 全ページ削除されたファイル名は使わない（A-1）
+  const first = live ? live.name : 'output';
   return first.replace(/\.pdf$/i, '') + '_編集済み';
 }
 
@@ -2142,8 +2180,9 @@ function clearPreviewGrid(html) {
 
 async function renderPreview(bytes) {
   clearPreviewGrid('<div class="preview-loading">プレビューを作成中…</div>');
+  let doc = null;
   try {
-    const doc = await pdfjsLib.getDocument({ data: bytes.slice(), isEvalSupported: false }).promise; // slice必須＋CVE-2024-4367緩和
+    doc = await pdfjsLib.getDocument({ data: bytes.slice(), isEvalSupported: false }).promise; // slice必須＋CVE-2024-4367緩和
     clearPreviewGrid();
     for (let i = 0; i < doc.numPages; i++) {
       const url = await renderPdfThumb(doc, i, THUMB_SCALE);
@@ -2152,10 +2191,11 @@ async function renderPreview(bytes) {
       cell.innerHTML = '<img src="' + url + '" alt=""><span class="preview-num">' + (i + 1) + '</span>';
       previewGrid.appendChild(cell);
     }
-    if (doc.destroy) doc.destroy();
   } catch (e) {
     console.warn('プレビュー生成失敗:', e);
     clearPreviewGrid('<div class="preview-loading">プレビューを表示できませんでした</div>');
+  } finally {
+    if (doc && doc.destroy) doc.destroy();   // 途中で例外が出てもドキュメントを破棄（A-3）
   }
 }
 
@@ -2179,6 +2219,8 @@ function fmtSize(bytes) {
    ============================================================ */
 resetBtn.addEventListener('click', () => {
   if (drag) return;
+  // pdf.jsドキュメントを解放してから捨てる（従来は destroy せず破棄していた同族リーク）
+  for (const s of sources) { try { if (s.pdfjsDoc) s.pdfjsDoc.destroy(); } catch (_) {} }
   sources = [];
   pages = [];
   thumbQueue.length = 0;   // 生成待ちのサムネイルも破棄（監視解除は renderGrid が行う）
