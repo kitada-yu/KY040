@@ -12,6 +12,36 @@ const QUALITY_PRESETS = [
 const LIMITS = { warnPages: 20, warnBytes: 50e6, dangerPages: 100, dangerBytes: 200e6 }; // 要件§9
 const MAX_CANVAS_AREA = 16000000; // iOS SafariのCanvas面積上限対策（画像再圧縮/ページ画像化で共用）
 
+/* クラッシュ痕跡（要件v13・スマホのメモリ枯渇対策）:
+   iOS Safariはメモリ不足でタブを無言リロードし、コンソールも見えない。
+   重い処理の開始時に「いま何をしているか」を sessionStorage に刻んでおき、
+   強制リロード後に黄色帯で表示してユーザーがそのまま報告できるようにする。
+   （sessionStorage は同一タブの再読込では残り、タブを閉じれば消える） */
+const CRUMB_KEY = 'ky040_stage';
+function markStage(label) {
+  try { sessionStorage.setItem(CRUMB_KEY, JSON.stringify({ s: label, t: Date.now() })); } catch (_) {}
+}
+function clearStage(label) {   // 自分が書いた痕跡だけ消す（他処理の痕跡を誤消去しない）
+  try {
+    const raw = sessionStorage.getItem(CRUMB_KEY);
+    if (raw && JSON.parse(raw).s === label) sessionStorage.removeItem(CRUMB_KEY);
+  } catch (_) {}
+}
+function showCrashNoticeIfAny() {
+  try {
+    const raw = sessionStorage.getItem(CRUMB_KEY);
+    if (!raw) return;
+    sessionStorage.removeItem(CRUMB_KEY);
+    const c = JSON.parse(raw);
+    if (!c || !c.s || Date.now() - c.t > 30 * 60 * 1000) return;   // 30分超の古い痕跡は無視
+    const el = document.getElementById('crashNotice');
+    el.textContent = '前回、「' + c.s + '」の処理中にページが再読み込みされたようです'
+      + '（端末のメモリ不足の可能性があります）。うまくいかない場合は、この文言と'
+      + 'ファイルのページ数・サイズをお知らせください。';
+    el.hidden = false;
+  } catch (_) {}
+}
+
 // 常時表示するインライン文言（要件v9: 安全警告4件のみ常時表示。解説本文は下のHELPへ移動。
 // 旧「向いている用途」の1行表示はv9で廃止＝プレビューで見て判断する設計に一本化）
 const TIPS = {
@@ -232,6 +262,8 @@ fileInput.addEventListener('change', async (e) => {
       skipMsgs.push('「' + file.name + '」はPDFではないため読み込みませんでした');
       continue;
     }
+    const crumb = '「' + file.name + '」の読み込み';
+    markStage(crumb);
     try {
       const buf = await file.arrayBuffer();
       const bytes = new Uint8Array(buf);
@@ -257,6 +289,8 @@ fileInput.addEventListener('change', async (e) => {
     } catch (err) {
       console.error('読み込み失敗:', file.name, err);
       skipMsgs.push('「' + file.name + '」を読み込めませんでした（破損またはパスワード保護の可能性）');
+    } finally {
+      clearStage(crumb);
     }
   }
   fileInput.value = '';
@@ -319,11 +353,15 @@ function updateThumbInGrid(key) {
 }
 
 async function renderThumb(key, srcIdx, pageIndex) {
+  const crumb = 'サムネイル作成（' + (pageIndex + 1) + 'ページ目）';
+  markStage(crumb);
   try {
     thumbCache[key] = await renderPdfThumb(sources[srcIdx].pdfjsDoc, pageIndex, 0.4);
     updateThumbInGrid(key);
   } catch (err) {
     console.warn('サムネイル生成失敗:', key, err);
+  } finally {
+    clearStage(crumb);
   }
 }
 
@@ -794,6 +832,7 @@ async function renderOriginal() {
   const src = sources[p.srcIdx];
   pvOrigWrap.classList.add('loading');
   pvProgressShow(pvOrigProg, '読み込み中…', null);
+  markStage('プレビュー（原本）の表示');
   try {
     const res = await rasterizeSample(src.pdfjsDoc, p.pageIndex, p.rotation, PREVIEW_RENDER_DPI, 1, true);
     if (pvOrigUrl) URL.revokeObjectURL(pvOrigUrl);
@@ -805,6 +844,7 @@ async function renderOriginal() {
   } catch (e) {
     console.warn('原本プレビュー描画スキップ:', e);
   } finally {
+    clearStage('プレビュー（原本）の表示');
     pvOrigWrap.classList.remove('loading');
     pvProgressHide(pvOrigProg);
     pvOrigBusy = false;
@@ -873,6 +913,7 @@ async function runConvertedPreview() {
   pvRendering = true;
   pvConvWrap.classList.add('loading');
   pvProgressShow(pvConvProg, pvConvLabel, null);
+  markStage('プレビュー（変換後）の作成');
   try {
     let blob, widthPt, sampleBytes, estTotal;
     if (settings.rasterize) {
@@ -903,6 +944,7 @@ async function runConvertedPreview() {
     pvEstimate.textContent = 'このページはプレビューできませんでした（書き出しは可能です）';
     pvNote.textContent = '';
   } finally {
+    clearStage('プレビュー（変換後）の作成');
     pvRendering = false;
     pvConvWrap.classList.remove('loading');
     pvProgressHide(pvConvProg);
@@ -1139,6 +1181,7 @@ async function runAutofit() {
   autofitProgress.hidden = false;
   autofitBar.style.width = '5%';
   autofitText.textContent = '計算中…';
+  markStage('目標サイズの自動計算');
   try {
     // 探索は目標の95%を狙う（概算の誤差で目標を超えにくくする＝「収めたい」意図を優先・要件v12）
     const res = await autofitSearch(targetBytes * AUTOFIT_MARGIN);
@@ -1164,6 +1207,7 @@ async function runAutofit() {
     console.warn('目標サイズ探索に失敗:', e);
     showAutofitResult('fail', 'このPDFでは自動設定を計算できませんでした。お手数ですが、スライダーで手動調整してください。');
   } finally {
+    clearStage('目標サイズの自動計算');
     autofitProgress.hidden = true;
     autofitRunning = false;
     updateAutofitBtn();
@@ -1933,6 +1977,7 @@ exportBtn.addEventListener('click', async () => {
   progressWrap.hidden = false;
   progressBar.style.width = '8%';
   progressText.textContent = '書き出し中…';
+  markStage('書き出し');
   try {
     const origTotal = sources.reduce((s, x) => s + x.bytes.length, 0);
     let bytes = await exportPdf(settings, (d, t) => showProgress(d, t));
@@ -1941,6 +1986,7 @@ exportBtn.addEventListener('click', async () => {
     if (settings.lock) {
       progressWrap.hidden = false;
       progressText.textContent = '編集ロックをかけています…';
+      markStage('編集ロック');   // 書き出しの痕跡を上書き（この時点まで書き出しは成功）
       try {
         bytes = await lockPdf(bytes);
         lockState = 'locked';
@@ -1957,6 +2003,7 @@ exportBtn.addEventListener('click', async () => {
     hideProgress();
     alert('書き出しに失敗しました。ページ構成を確認してください。');
   } finally {
+    clearStage('書き出し'); clearStage('編集ロック');   // どちらの段階で終わっても消す
     exportBtn.disabled = pages.length === 0;
   }
 });
@@ -2122,6 +2169,7 @@ function escapeHtml(s) {
 function escapeAttr(s) { return escapeHtml(s); }
 
 // 初期描画（要件v8: 画質はchip＋スライダー。tips常時表示は廃止し「？」ポップアップと安全警告に集約）
+showCrashNoticeIfAny();   // 前回の強制リロード痕跡があれば黄色帯で表示（要件v13）
 renderPresetChips();
 syncQualityUI();
 renderGrid();
