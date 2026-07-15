@@ -11,6 +11,7 @@ const QUALITY_PRESETS = [
 ];
 const LIMITS = { warnPages: 20, warnBytes: 50e6, dangerPages: 100, dangerBytes: 200e6 }; // 要件§9
 const MAX_CANVAS_AREA = 16000000; // iOS SafariのCanvas面積上限対策（画像再圧縮/ページ画像化で共用）
+const MAX_CANVAS_EDGE = 4096;     // iOS Safariの辺長上限対策（面積内でも1辺4096px超は描画失敗し得る）
 
 /* クラッシュ痕跡（要件v13・スマホのメモリ枯渇対策）:
    iOS Safariはメモリ不足でタブを無言リロードし、コンソールも見えない。
@@ -775,7 +776,9 @@ async function rasterizeSample(pdfjsDoc, pageIndex, extraRotation, dpi, jpegQual
   const rotation = ((page.rotate || 0) + (extraRotation || 0)) % 360;
   const base = page.getViewport({ scale: 1, rotation });
   let scale = dpi / 72;
-  scale = Math.min(scale, Math.sqrt(MAX_CANVAS_AREA / (base.width * base.height)));
+  scale = Math.min(scale,
+    Math.sqrt(MAX_CANVAS_AREA / (base.width * base.height)),
+    MAX_CANVAS_EDGE / Math.max(base.width, base.height));
   const vp = page.getViewport({ scale, rotation });
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(vp.width);
@@ -1439,7 +1442,9 @@ async function exportRasterized(opts, onProgress) {
       const rotation = (page.rotate + p.rotation) % 360;            // 元PDFの回転＋ユーザー回転
       const base = page.getViewport({ scale: 1, rotation });        // ポイント単位（回転込み）の寸法
       let scale = preset.dpi / 72;                                  // 目標dpi（viewportはpt=1/72inch単位）
-      scale = Math.min(scale, Math.sqrt(MAX_CANVAS_AREA / (base.width * base.height)));
+      scale = Math.min(scale,
+        Math.sqrt(MAX_CANVAS_AREA / (base.width * base.height)),
+        MAX_CANVAS_EDGE / Math.max(base.width, base.height));
       const vp = page.getViewport({ scale, rotation });
       const canvas = document.createElement('canvas');
       canvas.width = Math.round(vp.width);
@@ -1750,7 +1755,9 @@ function neededScale(ref, w, h, placements, docMaxPageLongPt, dpi) {
     const needLong = docMaxPageLongPt / 72 * dpi;
     scale = Math.min(1, needLong / Math.max(w, h));
   }
-  return Math.min(scale, Math.sqrt(MAX_CANVAS_AREA / (w * h)));
+  return Math.min(scale,
+    Math.sqrt(MAX_CANVAS_AREA / (w * h)),
+    MAX_CANVAS_EDGE / Math.max(w, h));
 }
 
 // グレー/RGBのJPEG＝ブラウザで安全にデコードできる。従来どおり createImageBitmap で再圧縮。
