@@ -1,0 +1,15 @@
+# Cloudflare Pages 配信ヘッダー（多層防御）。file:// では無関係（劣化なし）。
+# CSP根拠:
+#  - script-src 'self' 'wasm-unsafe-eval': 自前JS＋qpdf-wasmのWebAssemblyコンパイルに必要。
+#    eval/new Function はlib・app.jsに無く（getDocumentは isEvalSupported:false）'unsafe-eval'は不要。
+#  - worker-src 'self' blob': pdf.jsの実ワーカー（同一オリジン）＋blobワーカーのフォールバック。
+#  - style-src 'self' 'unsafe-inline': index.htmlのstyle属性・サムネ回転・容量メーター幅に必要。
+#  - img-src 'self' blob': サムネ/プレビュー画像のobjectURL＋favicon.svg（同一オリジン）。
+#  - connect-src 'self' blob': qpdf-wasmがwasmをblob URLからfetchするため。
+#  外部通信は実行時ゼロ（要件§10）＝default-src 'self'で十分。
+/*
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; connect-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: no-referrer
+  Permissions-Policy: camera=(), microphone=(), geolocation=()

@@ -1,5 +1,18 @@
 'use strict';
 
+/* pdf.js worker の読み込み分岐（index.html のインラインscriptから移設。CSP script-src 'self' 対応）。
+   file:// では Web Worker を生成できないため worker を通常スクリプトとして読み込み、pdf.js を
+   メインスレッドで動かす（globalThis.pdfjsWorker を検出して使う）。http(s) では workerSrc を指定して実ワーカーで動かす。
+   ・app.js は </body> 直前の従来型<script src>なので「パース中に同期実行」される。file:// の document.write は
+     app.js のscriptタグ直後に worker scriptを差し込み、順序どおり同期ロードされる。
+   ・app.js はトップレベルで pdfjsLib を getDocument しない（初回使用はユーザーのファイル選択時）ため、
+     workerSrc設定・worker読込は最初の getDocument より必ず先に完了する。 */
+if (location.protocol === 'file:') {
+  document.write('<script src="lib/pdf.worker.min.js"><\/script>');
+} else {
+  pdfjsLib.GlobalWorkerOptions.workerSrc = 'lib/pdf.worker.min.js';
+}
+
 /* ============================================================
    定数（数値の一元管理。tips文言にもここから埋め込む。要件§7.1・§12）
    ============================================================ */

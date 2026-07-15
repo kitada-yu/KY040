@@ -250,18 +250,10 @@
 </dialog>
 
 <!-- ライブラリ: バージョン固定・自前配信（要件§10）。CDN参照はしない -->
+<!-- pdf.js worker の読み込み分岐は assets/app.js 先頭へ移設（CSPで script-src 'self' を厳格化するため。
+     インラインscriptを残さない）。app.js は従来型<script src>でパース中に同期実行される -->
 <script src="lib/pdf-lib.min.js"></script>
 <script src="lib/pdf.min.js"></script>
-<script>
-  // file:// では Web Worker を生成できないため、worker を通常スクリプトとして読み込み、
-  // pdf.js をメインスレッドで動作させる（globalThis.pdfjsWorker を検出して使う）。
-  // http(s) では従来どおり workerSrc を指定して実ワーカーで動かす。
-  if (location.protocol === 'file:') {
-    document.write('<script src="lib/pdf.worker.min.js"><\/script>');
-  } else {
-    pdfjsLib.GlobalWorkerOptions.workerSrc = 'lib/pdf.worker.min.js';
-  }
-</script>
 <script src="assets/app.js"></script>
 </body>
 </html>
