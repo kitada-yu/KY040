@@ -114,7 +114,7 @@ const HELP = {
         + '（写真だけを圧縮し、文字はそのまま）で作った実物の見え方です。'
         + '強力圧縮ONのときはページ全体を画像化した見え方です（こちらも実物とほぼ一致）。</p>'
         + '<p>「元ファイル 約○ → 圧縮後の見込み 約□」は、<strong>この1ページの変換結果から全体を概算</strong>した目安です。'
-        + '実際の容量はこれと同じかやや小さくなります。狙いの容量に近づける目印にしてください。</p>',
+        + '実際の容量はこれに近い値で、多少前後します。狙いの容量に近づける目印にしてください。</p>',
   },
   export: {
     title: '書き出しで常に起きること',
@@ -771,8 +771,7 @@ keepLinksToggle.addEventListener('change', () => {
   settings.keepLinks = keepLinksToggle.checked; // 画像化時にリンクを再埋め込みするか
 });
 lockToggle.addEventListener('change', () => {
-  settings.lock = lockToggle.checked;
-  renderWarnings(); // 安全警告④の表示切替のみ。qpdf-wasmの読み込みは書き出し時まで行わない
+  settings.lock = lockToggle.checked; // qpdf-wasmの読み込みは書き出し時まで行わない（発行版の注意は「？」に集約済み）
 });
 
 /* ---- 「？」ポップアップ（共有<dialog>。押したときだけ解説を表示） ---- */
@@ -972,7 +971,7 @@ async function renderRealSample(p, dpi, jpegQuality, onProgress) {
   }
   oneDoc.addPage(page);
   await recompressImages(oneDoc, { dpi, jpegQuality }, (done, total) => {
-    if (onProgress) onProgress(0.2 + 0.6 * (done / total));       // 画像n/m枚の実進捗（20〜80%）
+    if (onProgress) onProgress(0.2 + 0.6 * (total ? done / total : 1)); // 画像n/m枚の実進捗（20〜80%）。画像0枚はNaN回避
   });
   const bytes = await oneDoc.save({ useObjectStreams: true });    // 書き出しと同じ構造圧縮
   if (onProgress) onProgress(0.85);                              // PDF生成完了→描画へ
@@ -1432,6 +1431,10 @@ pvOverlayHandle.addEventListener('pointerdown', (e) => {
 pvOverlayHandle.addEventListener('keydown', (e) => {
   if (e.key === 'ArrowLeft') setHandlePct(pvHandlePct - 5);
   else if (e.key === 'ArrowRight') setHandlePct(pvHandlePct + 5);
+  else if (e.key === 'Home') setHandlePct(0);
+  else if (e.key === 'End') setHandlePct(100);
+  else return;
+  e.preventDefault();   // スライダーロールの標準キー操作（要件のa11y補強）
 });
 enablePanDrag(pvOverlayWrap);
 setHandlePct(50);   // 初期位置
@@ -1971,7 +1974,7 @@ async function recompressCmykViaPdfjs(doc, cmykTargets, placements, docMaxPageLo
 
 async function recompressImages(doc, preset, onProgress) {
   const targets = collectImageTargets(doc);
-  if (!targets.length) return;
+  if (!targets.length) { if (onProgress) onProgress(0, 0); return; }   // 画像なし→仕上げ表示へ（C-2）
   const placements = measureImagePlacements(doc);                  // 安全網1: 実配置(B方式)
   let docMaxPageLongPt = 0;                                        // 安全網2: 最大ページ基準
   for (const pg of doc.getPages()) {
@@ -2081,6 +2084,7 @@ exportBtn.addEventListener('click', async () => {
   results.hidden = true;
   // 初期は不定状態（画像枚数が確定してから recompressImages が「n/m枚処理中」に更新する）
   progressWrap.hidden = false;
+  progressWrap.classList.remove('error');   // 前回の失敗表示をクリア（再試行時・C-1）
   progressBar.style.width = '8%';
   progressText.textContent = '書き出し中…';
   markStage('書き出し');
@@ -2106,8 +2110,11 @@ exportBtn.addEventListener('click', async () => {
     showResults(origTotal, bytes.length, lockState);
   } catch (err) {
     console.error('書き出し失敗:', err);
-    hideProgress();
-    alert('書き出しに失敗しました。ページ構成を確認してください。');
+    // alert ではなく書き出しボタン直下のインライン表示に統一（C-1）
+    progressWrap.hidden = false;
+    progressWrap.classList.add('error');
+    progressBar.style.width = '0%';
+    progressText.textContent = '書き出しに失敗しました。ページ構成を確認してください。';
   } finally {
     clearStage('書き出し'); clearStage('編集ロック');   // どちらの段階で終わっても消す
     setBusy(false);          // 成功・失敗いずれでも操作を復帰
@@ -2116,7 +2123,12 @@ exportBtn.addEventListener('click', async () => {
 
 function showProgress(done, total) {
   progressWrap.hidden = false;
-  const pct = total ? Math.round(done / total * 100) : 0;
+  if (!total) {   // 圧縮対象の画像が無いPDF（テキストのみ等）。8%で止まって見えないよう仕上げ表示にする（C-2）
+    progressBar.style.width = '80%';
+    progressText.textContent = '仕上げ中…';
+    return;
+  }
+  const pct = Math.round(done / total * 100);
   progressBar.style.width = pct + '%';
   progressText.textContent = done + '/' + total + '枚処理中';
 }
@@ -2126,6 +2138,7 @@ function finishProgress() {
 }
 function hideProgress() {
   progressWrap.hidden = true;
+  progressWrap.classList.remove('error');
   progressBar.style.width = '0%';
   progressText.textContent = '';
 }
@@ -2182,7 +2195,8 @@ downloadFinalBtn.addEventListener('click', () => {
   a.href = url;
   a.download = name;
   a.click();
-  URL.revokeObjectURL(url);
+  // 即時revokeは一部ブラウザで大容量DLが取り消される既知の競合があるため遅延解放（C-3）
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
 });
 
 // 書き出し後プレビュー（要件§7.4）。出力bytesは slice() で pdf.js へ（要件§12）
@@ -2240,6 +2254,7 @@ async function renderPreview(bytes) {
 function invalidateExport() {
   lastExport = null;
   if (results) results.hidden = true;
+  hideProgress();   // 前回の失敗/完了表示を消す（ページ構成を変えたら無効。busy中はガードで呼ばれない・C-1）
   // ページ構成・容量が変わると自動設定の概算は古くなるため、提案メッセージを消し、共有分の推定も破棄
   if (autofitResult) autofitResult.hidden = true;
   autofitOverhead = null;

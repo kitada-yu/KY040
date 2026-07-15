@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>PDF編集・圧縮ツール</title>
+<link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
 <link rel="stylesheet" href="assets/app.css">
 </head>
 <body>
@@ -31,9 +32,9 @@
 </header>
 
 <!-- 上限超過バナー（要件§9。全タブ共通・ヘッダー直下） -->
-<div id="banner" class="banner" hidden></div>
+<div id="banner" class="banner" role="status" aria-live="polite" hidden></div>
 <!-- クラッシュ痕跡（前回メモリ不足等で強制リロードされた場合に表示。要件v13） -->
-<div id="crashNotice" class="banner warn" hidden></div>
+<div id="crashNotice" class="banner warn" role="status" aria-live="polite" hidden></div>
 
 <main class="shell">
 

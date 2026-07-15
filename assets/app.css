@@ -283,6 +283,7 @@ input[type=range].slider::-moz-range-track { height: 5px; border-radius: 999px; 
 .progress-track { height: 6px; border-radius: 999px; background: var(--border); overflow: hidden; }
 .progress-bar { height: 100%; width: 0%; background: var(--accent); transition: width .2s ease; }
 .progress-text { font-size: var(--fs-body); color: var(--text-secondary); margin-top: 5px; }
+.progress-wrap.error .progress-text { color: var(--danger-text); font-weight: 600; }
 
 /* ============ 書き出し結果（左カラム下部） ============ */
 .results {
