@@ -251,7 +251,8 @@ fileInput.addEventListener('change', async (e) => {
       for (let i = 0; i < pdfjsDoc.numPages; i++) {
         const key = 'p' + (keyCounter++);
         pages.push({ key, srcIdx, pageIndex: i, rotation: 0 });
-        renderThumb(key, srcIdx, i);
+        // サムネイルはここでは描画しない。renderGrid が「画面に見えたカード」だけを
+        // 逐次キューに入れる（一斉並列レンダリングはスマホのメモリ上限を超えるため）
       }
     } catch (err) {
       console.error('読み込み失敗:', file.name, err);
@@ -265,10 +266,62 @@ fileInput.addEventListener('change', async (e) => {
   if (skipMsgs.length) statusText.textContent = skipMsgs.join(' ／ ');
 });
 
+/* サムネイルの遅延生成（スマホのメモリ枯渇対策）:
+   読み込み時に全ページを一斉並列レンダリングすると、写真の重いPDFでは
+   iOS Safariのメモリ上限を超えてページごと強制リロードされる。
+   そこで「画面に見えたカードだけ」を IntersectionObserver で拾い、
+   逐次キュー（常に1枚ずつ）で描画する。ページ編集タブが閉じている間は1枚も描画しない */
+const thumbQueue = [];
+let thumbPumping = false;
+function enqueueThumb(key, srcIdx, pageIndex) {
+  if (thumbCache[key]) { updateThumbInGrid(key); return; }
+  if (thumbQueue.some(j => j.key === key)) return;
+  thumbQueue.push({ key, srcIdx, pageIndex });
+  pumpThumbQueue();
+}
+async function pumpThumbQueue() {
+  if (thumbPumping) return;
+  thumbPumping = true;
+  try {
+    while (thumbQueue.length) {
+      const job = thumbQueue.shift();
+      if (!sources[job.srcIdx]) continue;                       // リセット後の残骸は捨てる
+      if (thumbCache[job.key]) { updateThumbInGrid(job.key); continue; }
+      await renderThumb(job.key, job.srcIdx, job.pageIndex);    // 1枚ずつ＝ピークを1ページ分に抑える
+    }
+  } finally { thumbPumping = false; }
+}
+
+// カードが画面に入ったらキューへ（未対応環境は renderGrid 側で全件を逐次キューに入れる）
+const thumbObserver = (typeof IntersectionObserver === 'function')
+  ? new IntersectionObserver((entries) => {
+      for (const en of entries) {
+        if (!en.isIntersecting) continue;
+        thumbObserver.unobserve(en.target);
+        const p = pages.find(x => x.key === en.target.dataset.key);
+        if (p) enqueueThumb(p.key, p.srcIdx, p.pageIndex);
+      }
+    })
+  : null;
+
+// 出来上がったサムネイルを該当カードにだけ差し込む部分更新。
+// renderGrid() の全再構築（→refreshPreview→プレビュー再描画）を1枚ごとに走らせない
+function updateThumbInGrid(key) {
+  const p = pages.find(x => x.key === key);
+  if (!p || !thumbCache[key]) return;
+  const ph = grid.querySelector('.page-card[data-key="' + key + '"] .thumb-placeholder');
+  if (!ph) return;                                              // カードなし／画像差し込み済み
+  const img = document.createElement('img');
+  img.src = thumbCache[key];
+  img.alt = '';
+  img.style.transform = 'rotate(' + p.rotation + 'deg)';
+  ph.replaceWith(img);
+}
+
 async function renderThumb(key, srcIdx, pageIndex) {
   try {
     thumbCache[key] = await renderPdfThumb(sources[srcIdx].pdfjsDoc, pageIndex, 0.4);
-    renderGrid();
+    updateThumbInGrid(key);
   } catch (err) {
     console.warn('サムネイル生成失敗:', key, err);
   }
@@ -317,6 +370,7 @@ function checkLimits() {
    グリッド描画（ドラッグ中は呼ばない。2.1 の要点）
    ============================================================ */
 function renderGrid() {
+  if (thumbObserver) thumbObserver.disconnect();   // 旧カードの監視を全解除（作り直すため）
   grid.innerHTML = '';
   const hasPages = pages.length > 0;
   grid.hidden = !hasPages;
@@ -354,6 +408,10 @@ function renderGrid() {
       '</div>';
 
     grid.appendChild(card);
+    if (!thumb) {
+      if (thumbObserver) thumbObserver.observe(card);          // 見えたら生成
+      else enqueueThumb(p.key, p.srcIdx, p.pageIndex);         // 非対応環境: 全件を逐次生成
+    }
   });
 
   pageCountEl.textContent = hasPages ? (pages.length + 'ページが出力対象') : '';
@@ -2002,6 +2060,7 @@ resetBtn.addEventListener('click', () => {
   if (drag) return;
   sources = [];
   pages = [];
+  thumbQueue.length = 0;   // 生成待ちのサムネイルも破棄（監視解除は renderGrid が行う）
   for (const k in thumbCache) delete thumbCache[k];
   keyCounter = 0;
   lastExport = null;
