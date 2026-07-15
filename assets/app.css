@@ -231,9 +231,6 @@ input[type=range].slider::-moz-range-track { height: 5px; border-radius: 999px; 
 .raster-suboption .setting-label { font-weight: 500; }
 
 /* 目標サイズから自動設定（要件v12・Phase 3-4） */
-.autofit-lead {
-  font-size: var(--fs-body); color: var(--text-secondary); line-height: 1.55; margin: 8px 2px 0;
-}
 .autofit-row {
   display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 10px;
 }

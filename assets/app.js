@@ -43,14 +43,13 @@ function showCrashNoticeIfAny() {
   } catch (_) {}
 }
 
-// 常時表示するインライン文言（要件v9: 安全警告4件のみ常時表示。解説本文は下のHELPへ移動。
-// 旧「向いている用途」の1行表示はv9で廃止＝プレビューで見て判断する設計に一本化）
+// 常時表示するインライン文言（v9は安全警告4件のみ常時表示。→発行版④の警告はHELP.lockの「？」へ集約し、
+// 現在は3件。解説本文は下のHELPへ移動。旧「向いている用途」の1行表示はv9で廃止＝プレビューで見て判断する設計に一本化）
 const TIPS = {
-  // 安全警告①〜④（該当設定ON／低解像度のときだけ出る）
+  // 安全警告①〜③（該当設定ON／低解像度のときだけ出る。発行版④はHELP.lockの「？」へ集約）
   qualityLowWarning: '解像度が低め（最小相当）です。画面でも写真の粗さが見えることがあります。容量制限にどうしても収まらないときだけお使いください',
   rasterWarn: '文字の検索・コピーができなくなります（ページ全体を1枚の写真に変換するため）',
   rasterWarnLight: '解像度が低いと、画像化したページの文字がかなり読みにくくなります',
-  lockWarn: 'このツールでも再編集できなくなります。元の編集用PDFは必ず別に保管してください',
 };
 
 // 「？」ポップアップの中身（要件v8: 常時表示をやめ、押したときだけ解説を出す）。
@@ -69,7 +68,8 @@ const HELP = {
   },
   autofit: {
     title: '目標サイズから自動設定',
-    html: '<p>「○MBくらいに収めたい」というときに使います。目標サイズを入れて「おまかせで設定」を押すと、'
+    html: '<p>「○MBくらいに収めたい」というときに使います。<strong>スライダーを自分で動かす代わりに</strong>、'
+        + '目標サイズを入れて「おまかせで設定」を押すと、'
         + '<strong>その容量に収まる中で、いちばん画質のよい設定</strong>を自動で探して、解像度スライダーと強力圧縮の設定に反映します。</p>'
         + '<p>探し方は、まず<strong>ふつうの圧縮のまま解像度を下げ</strong>、それでも収まらなければ'
         + '<strong>強力圧縮（ページを画像化）に切り替え</strong>、最後にさらに解像度を下げます。'
@@ -193,7 +193,6 @@ const rasterWarn     = document.getElementById('rasterWarn');    // 安全警告
 const linkSubRow     = document.getElementById('linkSubRow');
 const keepLinksToggle = document.getElementById('keepLinksToggle');
 const lockToggle     = document.getElementById('lockToggle');
-const lockWarn       = document.getElementById('lockWarn');      // 安全警告④: 発行版
 // プレビュー（原本↔変換後）
 const previewTune    = document.getElementById('previewTune');
 const pvOrigProg     = document.getElementById('pvOrigProg');
@@ -676,9 +675,6 @@ function renderWarnings() {
     rasterWarn.hidden = true;
   }
   linkSubRow.hidden = !settings.rasterize;   // 画像化ONのときだけ従属項目(リンク保持)を表示
-  // ④ 発行版ON時の安全警告
-  lockWarn.textContent = TIPS.lockWarn;
-  lockWarn.hidden = !settings.lock;
 }
 
 // プリセット選択＝出発点をセット（以降スライダーで自由に微調整＝カスタムへ）
