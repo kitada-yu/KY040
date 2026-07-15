@@ -365,7 +365,9 @@ async function renderThumb(key, srcIdx, pageIndex) {
   }
 }
 
-// 任意の pdf.js ドキュメントから1ページのサムネイルURLを生成（グリッド・書き出し後プレビューで共用）
+// 任意の pdf.js ドキュメントから1ページのサムネイルURLを生成（グリッド・書き出し後プレビューで共用）。
+// base64のdataURL（バイナリ比+33%のJS文字列が常駐する）ではなくblobのobjectURLを返す。
+// 使い終わったら URL.revokeObjectURL で解放すること（削除・リセット・プレビュー消去時）
 async function renderPdfThumb(pdfjsDoc, pageIndex, scale) {
   const page = await pdfjsDoc.getPage(pageIndex + 1);
   const viewport = page.getViewport({ scale: scale || 0.4 });
@@ -373,9 +375,10 @@ async function renderPdfThumb(pdfjsDoc, pageIndex, scale) {
   canvas.width = viewport.width;
   canvas.height = viewport.height;
   await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
-  const url = canvas.toDataURL();
+  const blob = await new Promise(r => canvas.toBlob(r, 'image/png'));
   canvas.width = 0; canvas.height = 0;
-  return url;
+  if (!blob) throw new Error('サムネイルの画像化に失敗');
+  return URL.createObjectURL(blob);
 }
 
 function updateStatus() {
@@ -470,6 +473,7 @@ grid.addEventListener('click', (e) => {
     if (p) { p.rotation = (p.rotation + 90) % 360; invalidateExport(); renderGrid(); }
   } else if (action === 'delete') {
     pages = pages.filter(x => x.key !== key);
+    if (thumbCache[key]) { URL.revokeObjectURL(thumbCache[key]); delete thumbCache[key]; }   // 画像も解放
     invalidateExport(); updateStatus(); renderGrid(); checkLimits();
   } else if (action === 'up') {
     movePage(key, -1);
@@ -2054,7 +2058,7 @@ function showResults(orig, out, lockState) {
   }
   filenameInput.value = lastExport.name;
   // プレビューは折りたたみ・未生成に戻す
-  previewGrid.innerHTML = '';
+  clearPreviewGrid();
   previewGrid.hidden = true;
   delete previewGrid.dataset.rendered;
   previewToggle.setAttribute('aria-expanded', 'false');
@@ -2095,11 +2099,19 @@ previewToggle.addEventListener('click', async () => {
   }
 });
 
+// 書き出し後プレビューを空にする（サムネイル画像のobjectURLを解放してから消す）
+function clearPreviewGrid(html) {
+  previewGrid.querySelectorAll('img').forEach(im => {
+    if (im.src.startsWith('blob:')) URL.revokeObjectURL(im.src);
+  });
+  previewGrid.innerHTML = html || '';
+}
+
 async function renderPreview(bytes) {
-  previewGrid.innerHTML = '<div class="preview-loading">プレビューを作成中…</div>';
+  clearPreviewGrid('<div class="preview-loading">プレビューを作成中…</div>');
   try {
     const doc = await pdfjsLib.getDocument({ data: bytes.slice() }).promise; // slice必須
-    previewGrid.innerHTML = '';
+    clearPreviewGrid();
     for (let i = 0; i < doc.numPages; i++) {
       const url = await renderPdfThumb(doc, i, 0.4);
       const cell = document.createElement('div');
@@ -2110,7 +2122,7 @@ async function renderPreview(bytes) {
     if (doc.destroy) doc.destroy();
   } catch (e) {
     console.warn('プレビュー生成失敗:', e);
-    previewGrid.innerHTML = '<div class="preview-loading">プレビューを表示できませんでした</div>';
+    clearPreviewGrid('<div class="preview-loading">プレビューを表示できませんでした</div>');
   }
 }
 
@@ -2137,13 +2149,13 @@ resetBtn.addEventListener('click', () => {
   sources = [];
   pages = [];
   thumbQueue.length = 0;   // 生成待ちのサムネイルも破棄（監視解除は renderGrid が行う）
-  for (const k in thumbCache) delete thumbCache[k];
+  for (const k in thumbCache) { URL.revokeObjectURL(thumbCache[k]); delete thumbCache[k]; }
   keyCounter = 0;
   lastExport = null;
   results.hidden = true;
   hideProgress();
   banner.hidden = true;
-  previewGrid.innerHTML = '';
+  clearPreviewGrid();
   delete previewGrid.dataset.rendered;
   // ライブプレビューの後片付け（objectURL解放・画像クリア。表示/非表示は renderGrid→refreshPreview が処理）
   if (pvOrigUrl) { URL.revokeObjectURL(pvOrigUrl); pvOrigUrl = null; }
