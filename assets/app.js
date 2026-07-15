@@ -745,8 +745,8 @@ function selectTab(which) {
   viewPages.hidden = isExport;
   if (isExport) {
     // 非表示中はペイン幅が0でズーム/フィット計算が狂うため、表示に戻ったタイミングで再適用。
-    // ページ編集タブでの並び替え等は renderGrid→refreshPreview 済みなので描画だけ最新化する
-    applyPvZoom();
+    // 初回フィット未了ならここで横幅フィット（読み込みがページ編集タブで完了した場合の保険）
+    applyPvZoomDefault();
     schedulePreview('load');
   }
 }
@@ -767,6 +767,7 @@ let pvRendering = false, pvPendingTimer = null;
 let pvOrigSig = null, pvOrigBusy = false, pvOrigQueued = false;
 let pvConvSig = null;
 let pvPageWidthPt = 0, pvSyncing = false;   // ズーム基準の紙幅(pt)・左右スクロール同期ガード
+let pvZoomUserSet = false;  // ユーザーが倍率を手動で動かしたか（trueならその倍率を尊重・自動フィットしない）
 let pvMode = 'split';      // 'split' または 'overlay'
 let pvHandlePct = 50;      // オーバーレイモードのハンドル位置（0..100%）
 
@@ -846,7 +847,7 @@ async function renderOriginal() {
     pvOrigUrl = URL.createObjectURL(res.blob);
     pvOrig.src = pvOrigUrl;
     pvOverlayOrig.src = pvOrigUrl;
-    pvPageWidthPt = res.pageWidthPt; applyPvZoom();   // 紙幅を確定してズーム適用（既定100%）
+    pvPageWidthPt = res.pageWidthPt; applyPvZoomDefault();   // 紙幅を確定して既定倍率を適用（初回=横幅フィット）
     pvOrigSig = sig;   // 成功時のみ記録（失敗時は次回再試行）
   } catch (e) {
     console.warn('原本プレビュー描画スキップ:', e);
@@ -943,7 +944,7 @@ async function runConvertedPreview() {
     pvOverlayConv.src = pvConvUrl;
     pvCfg.textContent = '（' + dpi + 'dpi・JPEG' + Math.round(q * 100) + '%）';
     pvOverlayCfg.textContent = '（' + dpi + 'dpi・JPEG' + Math.round(q * 100) + '%）';
-    pvPageWidthPt = widthPt; applyPvZoom();
+    pvPageWidthPt = widthPt; applyPvZoomDefault();
     updateEstimate(estTotal, sampleBytes);
     pvConvSig = sig;   // 成功時のみ記録（失敗時は次回再試行）
   } catch (e) {
@@ -1227,7 +1228,7 @@ targetSizeInput.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !autofitBtn.disabled) { e.preventDefault(); runAutofit(); }
 });
 
-/* ---- プレビューのズーム＆パン（既定100%・スライダーで拡大縮小・マウスドラッグでパン・左右同期） ---- */
+/* ---- プレビューのズーム＆パン（既定＝横幅フィット・スライダーで拡大縮小・マウスドラッグでパン・左右同期） ---- */
 function applyPvZoom() {
   const z = (+pvZoomSlider.value) / 100;
   pvZoomValEl.textContent = Math.round(z * 100) + '%';
@@ -1239,16 +1240,38 @@ function applyPvZoom() {
     pvOverlayConv.style.width = w;
   }
 }
-pvZoomSlider.addEventListener('input', applyPvZoom);
-pvFitBtn.addEventListener('click', () => {           // 「全体を表示」＝ペイン幅に合わせる
-  if (pvPageWidthPt <= 0) return;
-  const cs = getComputedStyle(pvOrigWrap);           // paddingぶんを実測して差し引く（レイアウト変更に追従）
-  const avail = pvOrigWrap.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
-  if (avail <= 0) return;                            // 非表示中（クリック不能だが保険）
-  const pct = Math.max(25, Math.min(400, Math.floor(avail / pvPageWidthPt * 100)));
+// 紙の横幅を「現在の比較モードで実際に表示している枠」の幅に合わせる倍率(%)。
+// 分割=左ペイン(pvOrigWrap・枠の約半分)、重ね=オーバーレイ枠(pvOverlayWrap・全幅)で基準幅が違う。
+// 測れない（非表示・紙幅未確定）時は null
+function fitPvZoomPct() {
+  if (pvPageWidthPt <= 0) return null;
+  let avail;
+  if (pvMode === 'overlay') {
+    const st = getComputedStyle(pvOverlayStage);     // 画像はstage（左右margin付き）内。枠幅からmarginを差し引く
+    avail = pvOverlayWrap.clientWidth - parseFloat(st.marginLeft) - parseFloat(st.marginRight);
+  } else {
+    const cs = getComputedStyle(pvOrigWrap);         // paddingぶんを実測して差し引く（レイアウト変更に追従）
+    avail = pvOrigWrap.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+  }
+  if (avail <= 0) return null;                        // 非表示中など＝測れない
+  return Math.max(25, Math.min(400, Math.floor(avail / pvPageWidthPt * 100)));
+}
+// 横幅フィット倍率をスライダーへ反映して適用。適用できたら true
+function applyPvFit() {
+  const pct = fitPvZoomPct();
+  if (pct == null) return false;
   pvZoomSlider.value = pct;
   applyPvZoom();
-});
+  return true;
+}
+// 既定倍率の適用: ユーザーがまだ倍率を手動操作していなければ現モードの横幅フィット、
+// 手動設定済みならその倍率を尊重（画質変更・並び替え・モード切替で勝手に戻さない）
+function applyPvZoomDefault() {
+  if (!pvZoomUserSet && applyPvFit()) return;
+  applyPvZoom();
+}
+pvZoomSlider.addEventListener('input', () => { pvZoomUserSet = true; applyPvZoom(); }); // 手動操作＝以降その倍率を尊重
+pvFitBtn.addEventListener('click', () => { pvZoomUserSet = false; applyPvFit(); });     // 「全体を表示」＝横幅フィットに戻し自動追従を再開
 
 // マウスのドラッグでパン（タッチはネイティブスクロールに任せる＝ページスクロールを妨げない）
 function enablePanDrag(wrap) {
@@ -1296,7 +1319,8 @@ function selectPvMode(mode) {
   pvModeOverlayBtn.setAttribute('aria-selected', String(isOverlay));
   pvSplitEl.hidden = isOverlay;
   pvOverlay.hidden = !isOverlay;
-  if (isOverlay) applyPvZoom(); // 非表示中は幅0のため再適用
+  // 切替先の枠に合わせて既定フィット（分割=半幅／重ね=全幅で基準が違う。手動倍率設定時はその値を尊重）
+  applyPvZoomDefault();
 }
 pvModeSplitBtn.addEventListener('click', () => selectPvMode('split'));
 pvModeOverlayBtn.addEventListener('click', () => selectPvMode('overlay'));
@@ -2168,6 +2192,7 @@ resetBtn.addEventListener('click', () => {
   if (pvOrigUrl) { URL.revokeObjectURL(pvOrigUrl); pvOrigUrl = null; }
   if (pvConvUrl) { URL.revokeObjectURL(pvConvUrl); pvConvUrl = null; }
   pvOrigSig = null; pvConvSig = null;   // 再描画スキップ用の署名もクリア
+  pvZoomUserSet = false;                // 次に読み込むPDFで再び横幅フィットから始める
   pvOrig.removeAttribute('src'); pvConv.removeAttribute('src');
   pvEstimate.textContent = ''; pvNote.textContent = ''; pvCfg.textContent = '';
   // 目標サイズから自動設定の入力・結果・共有分推定もクリア
