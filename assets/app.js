@@ -711,6 +711,10 @@ tabPages.addEventListener('click', () => selectTab('pages'));
 let pvSampleIdx = 0;       // 選択中サンプル（pages[]の添字）
 let pvOrigUrl = null, pvConvUrl = null;
 let pvRendering = false, pvPendingTimer = null;
+// 直前に描画した内容の「署名」。同じ内容なら再描画しない（並び替えのたびに
+// 重い300dpi描画・実物変換が走るのを防ぐ。スマホのメモリ枯渇対策 Step2）
+let pvOrigSig = null, pvOrigBusy = false, pvOrigQueued = false;
+let pvConvSig = null;
 let pvPageWidthPt = 0, pvSyncing = false;   // ズーム基準の紙幅(pt)・左右スクロール同期ガード
 let pvMode = 'split';      // 'split' または 'overlay'
 let pvHandlePct = 50;      // オーバーレイモードのハンドル位置（0..100%）
@@ -774,6 +778,11 @@ async function renderOriginal() {
   if (!pages.length) return;
   const p = pages[pvSampleIdx];
   if (!p) return;
+  // 同じページ・同じ向きなら描き直さない／実行中なら最後の1回だけ後追いする
+  const sig = p.srcIdx + ':' + p.pageIndex + ':' + p.rotation + ':' + PREVIEW_RENDER_DPI;
+  if (sig === pvOrigSig && pvOrigUrl) return;
+  if (pvOrigBusy) { pvOrigQueued = true; return; }
+  pvOrigBusy = true;
   const src = sources[p.srcIdx];
   pvOrigWrap.classList.add('loading');
   pvProgressShow(pvOrigProg, '読み込み中…', null);
@@ -784,11 +793,14 @@ async function renderOriginal() {
     pvOrig.src = pvOrigUrl;
     pvOverlayOrig.src = pvOrigUrl;
     pvPageWidthPt = res.pageWidthPt; applyPvZoom();   // 紙幅を確定してズーム適用（既定100%）
+    pvOrigSig = sig;   // 成功時のみ記録（失敗時は次回再試行）
   } catch (e) {
     console.warn('原本プレビュー描画スキップ:', e);
   } finally {
     pvOrigWrap.classList.remove('loading');
     pvProgressHide(pvOrigProg);
+    pvOrigBusy = false;
+    if (pvOrigQueued) { pvOrigQueued = false; renderOriginal(); }   // 実行中に来た最新要求を1回だけ処理
   }
 }
 
@@ -846,6 +858,10 @@ async function runConvertedPreview() {
   const p = pages[pvSampleIdx];
   if (!p) return;
   const dpi = settings.dpi, q = settings.jpegQuality;
+  // 同じページ・同じ設定なら再変換しない（並び替えのたびに実物変換が走るのを防ぐ）
+  const sig = p.srcIdx + ':' + p.pageIndex + ':' + p.rotation + ':' + dpi + ':' + q + ':'
+    + settings.rasterize + ':' + PREVIEW_RENDER_DPI + ':' + pages.length;   // 容量目安はページ数にも依存
+  if (sig === pvConvSig && pvConvUrl) return;
   pvRendering = true;
   pvConvWrap.classList.add('loading');
   pvProgressShow(pvConvProg, pvConvLabel, null);
@@ -873,6 +889,7 @@ async function runConvertedPreview() {
     pvOverlayCfg.textContent = '（' + dpi + 'dpi・JPEG' + Math.round(q * 100) + '%）';
     pvPageWidthPt = widthPt; applyPvZoom();
     updateEstimate(estTotal, sampleBytes);
+    pvConvSig = sig;   // 成功時のみ記録（失敗時は次回再試行）
   } catch (e) {
     console.warn('変換後プレビュー描画スキップ:', e);
     pvEstimate.textContent = 'このページはプレビューできませんでした（書き出しは可能です）';
@@ -2072,6 +2089,7 @@ resetBtn.addEventListener('click', () => {
   // ライブプレビューの後片付け（objectURL解放・画像クリア。表示/非表示は renderGrid→refreshPreview が処理）
   if (pvOrigUrl) { URL.revokeObjectURL(pvOrigUrl); pvOrigUrl = null; }
   if (pvConvUrl) { URL.revokeObjectURL(pvConvUrl); pvConvUrl = null; }
+  pvOrigSig = null; pvConvSig = null;   // 再描画スキップ用の署名もクリア
   pvOrig.removeAttribute('src'); pvConv.removeAttribute('src');
   pvEstimate.textContent = ''; pvNote.textContent = ''; pvCfg.textContent = '';
   // 目標サイズから自動設定の入力・結果・共有分推定もクリア
