@@ -12,6 +12,11 @@ const QUALITY_PRESETS = [
 const LIMITS = { warnPages: 20, warnBytes: 50e6, dangerPages: 100, dangerBytes: 200e6 }; // 要件§9
 const MAX_CANVAS_AREA = 16000000; // iOS SafariのCanvas面積上限対策（画像再圧縮/ページ画像化で共用）
 const MAX_CANVAS_EDGE = 4096;     // iOS Safariの辺長上限対策（面積内でも1辺4096px超は描画失敗し得る）
+const THUMB_SCALE = 0.4;          // サムネイル・書き出し後プレビューの描画倍率
+const PREVIEW_DEBOUNCE_MS = 250;  // プレビュー再描画のデバウンス（ドラッグ中の連続描画を防ぐ）
+const PREVIEW_RETRY_MS = 120;     // 描画中に来た変換要求を後追いする間隔
+const A4_LONG_PT = 841.89;        // A4長辺(pt)。ページ寸法が取れないときの保険値
+const CRUMB_TTL_MS = 30 * 60 * 1000; // クラッシュ痕跡を表示する有効期限（30分）
 
 /* クラッシュ痕跡（要件v13・スマホのメモリ枯渇対策）:
    iOS Safariはメモリ不足でタブを無言リロードし、コンソールも見えない。
@@ -34,7 +39,7 @@ function showCrashNoticeIfAny() {
     if (!raw) return;
     sessionStorage.removeItem(CRUMB_KEY);
     const c = JSON.parse(raw);
-    if (!c || !c.s || Date.now() - c.t > 30 * 60 * 1000) return;   // 30分超の古い痕跡は無視
+    if (!c || !c.s || Date.now() - c.t > CRUMB_TTL_MS) return;   // 有効期限超の古い痕跡は無視
     const el = document.getElementById('crashNotice');
     el.textContent = '前回、「' + c.s + '」の処理中にページが再読み込みされたようです'
       + '（端末のメモリ不足の可能性があります）。うまくいかない場合は、この文言と'
@@ -133,7 +138,7 @@ const ICONS = {
   down: '<polyline points="6 9 12 15 18 9"/>',
 };
 function svgIcon(name) {
-  const fill = ICONS[name].includes('<circle') && name === 'handle';
+  const fill = name === 'handle';   // ドラッグハンドルの点だけ塗りつぶし、他は線画
   return '<svg viewBox="0 0 24 24" fill="' + (fill ? 'currentColor' : 'none')
     + '" stroke="' + (fill ? 'none' : 'currentColor')
     + '" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
@@ -240,7 +245,6 @@ const progressText   = document.getElementById('progressText');
 const results        = document.getElementById('results');
 const resultSize     = document.getElementById('resultSize');
 const resultReduce   = document.getElementById('resultReduce');
-const rasterNote     = document.getElementById('rasterNote');
 const lockNote       = document.getElementById('lockNote');
 const filenameInput  = document.getElementById('filenameInput');
 const downloadFinalBtn = document.getElementById('downloadFinalBtn');
@@ -356,7 +360,7 @@ async function renderThumb(key, srcIdx, pageIndex) {
   const crumb = 'サムネイル作成（' + (pageIndex + 1) + 'ページ目）';
   markStage(crumb);
   try {
-    thumbCache[key] = await renderPdfThumb(sources[srcIdx].pdfjsDoc, pageIndex, 0.4);
+    thumbCache[key] = await renderPdfThumb(sources[srcIdx].pdfjsDoc, pageIndex, THUMB_SCALE);
     updateThumbInGrid(key);
   } catch (err) {
     console.warn('サムネイル生成失敗:', key, err);
@@ -369,14 +373,8 @@ async function renderThumb(key, srcIdx, pageIndex) {
 // base64のdataURL（バイナリ比+33%のJS文字列が常駐する）ではなくblobのobjectURLを返す。
 // 使い終わったら URL.revokeObjectURL で解放すること（削除・リセット・プレビュー消去時）
 async function renderPdfThumb(pdfjsDoc, pageIndex, scale) {
-  const page = await pdfjsDoc.getPage(pageIndex + 1);
-  const viewport = page.getViewport({ scale: scale || 0.4 });
-  const canvas = document.createElement('canvas');
-  canvas.width = viewport.width;
-  canvas.height = viewport.height;
-  await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
-  const blob = await new Promise(r => canvas.toBlob(r, 'image/png'));
-  canvas.width = 0; canvas.height = 0;
+  // whiteBg:false＝透過ページのサムネ見た目を維持（従来どおり）
+  const { blob } = await renderPageToBlob(pdfjsDoc, pageIndex, { scale: scale || THUMB_SCALE });
   if (!blob) throw new Error('サムネイルの画像化に失敗');
   return URL.createObjectURL(blob);
 }
@@ -767,26 +765,45 @@ let pvZoomUserSet = false;  // ユーザーが倍率を手動で動かしたか�
 let pvMode = 'split';      // 'split' または 'overlay'
 let pvHandlePct = 50;      // オーバーレイモードのハンドル位置（0..100%）
 
-// 1ページをCanvasに描画してBlob化（本番 exportRasterized と同一計算・回転/白背景/面積クランプ）
-async function rasterizeSample(pdfjsDoc, pageIndex, extraRotation, dpi, jpegQuality, asPng) {
+// スケール(≤入力)を iOS Safari の Canvas 上限（面積・辺長）内にクランプ。
+// サムネイル・プレビュー・ページ画像化・画像再圧縮の全描画経路で共有する（従来3箇所に重複していた式）。
+function clampCanvasScale(scale, w, h) {
+  return Math.min(scale,
+    Math.sqrt(MAX_CANVAS_AREA / (w * h)),
+    MAX_CANVAS_EDGE / Math.max(w, h));
+}
+
+// pdf.js の1ページを Canvas に描画して Blob 化する共通経路（従来4箇所でほぼ同一だった処理を集約）。
+// opts: { rotation=0（page.rotate に加算する追加回転）, dpi（指定時は dpi/72 をスケール基準に）,
+//         scale=1（dpi 未指定時のスケール）, whiteBg=false（透過を白で潰す）,
+//         type='image/png', quality（JPEG時のみ有効） }
+// 戻り値: { blob, page, base（scale=1・回転込みviewport）, width, height（実Canvas px） }
+async function renderPageToBlob(pdfjsDoc, pageIndex, opts) {
   const page = await pdfjsDoc.getPage(pageIndex + 1);
-  const rotation = ((page.rotate || 0) + (extraRotation || 0)) % 360;
+  const rotation = ((page.rotate || 0) + (opts.rotation || 0)) % 360;
   const base = page.getViewport({ scale: 1, rotation });
-  let scale = dpi / 72;
-  scale = Math.min(scale,
-    Math.sqrt(MAX_CANVAS_AREA / (base.width * base.height)),
-    MAX_CANVAS_EDGE / Math.max(base.width, base.height));
+  let scale = opts.dpi ? opts.dpi / 72 : (opts.scale || 1);
+  scale = clampCanvasScale(scale, base.width, base.height);
   const vp = page.getViewport({ scale, rotation });
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(vp.width);
   canvas.height = Math.round(vp.height);
   const ctx = canvas.getContext('2d');
-  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+  if (opts.whiteBg) { ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height); }
   await page.render({ canvasContext: ctx, viewport: vp }).promise;
-  const blob = await new Promise(r =>
-    canvas.toBlob(r, asPng ? 'image/png' : 'image/jpeg', asPng ? undefined : jpegQuality));
+  const blob = await new Promise(r => canvas.toBlob(r, opts.type || 'image/png', opts.quality));
+  const width = canvas.width, height = canvas.height;
   canvas.width = 0; canvas.height = 0;   // 即時解放
-  return { blob, pageWidthPt: base.width };   // pageWidthPt=ズーム基準（100%＝この幅px）
+  return { blob, page, base, width, height };
+}
+
+// 1ページをCanvasに描画してBlob化（本番 exportRasterized と同一計算・回転/白背景/面積クランプ）
+async function rasterizeSample(pdfjsDoc, pageIndex, extraRotation, dpi, jpegQuality, asPng) {
+  const r = await renderPageToBlob(pdfjsDoc, pageIndex, {
+    rotation: extraRotation, dpi, whiteBg: true,
+    type: asPng ? 'image/png' : 'image/jpeg', quality: asPng ? undefined : jpegQuality,
+  });
+  return { blob: r.blob, pageWidthPt: r.base.width };   // pageWidthPt=ズーム基準（100%＝この幅px）
 }
 
 // プレビュー進捗オーバーレイ（要件v10）。ratio=null で不確定アニメ、0〜1で実進捗
@@ -862,7 +879,7 @@ function schedulePreview(cause) {
   if (cause === 'tune') pvConvLabel = '変換中…';
   else if (cause === 'load') pvConvLabel = '読み込み中…';
   if (pvPendingTimer) clearTimeout(pvPendingTimer);
-  pvPendingTimer = setTimeout(runConvertedPreview, 250); // デバウンス（ドラッグ中の連続描画を防ぐ）
+  pvPendingTimer = setTimeout(runConvertedPreview, PREVIEW_DEBOUNCE_MS); // デバウンス（ドラッグ中の連続描画を防ぐ）
 }
 
 // ソースPDFの pdf-lib ドキュメントを遅延ロードして使い回す（実物プレビュー用・要件v10）。
@@ -906,7 +923,7 @@ async function renderRealSample(p, dpi, jpegQuality, onProgress) {
 async function runConvertedPreview() {
   pvPendingTimer = null;
   if (!pages.length || previewTune.hidden) return;
-  if (pvRendering) { pvPendingTimer = setTimeout(runConvertedPreview, 120); return; } // 描画中は後で最新値で
+  if (pvRendering) { pvPendingTimer = setTimeout(runConvertedPreview, PREVIEW_RETRY_MS); return; } // 描画中は後で最新値で
   const p = pages[pvSampleIdx];
   if (!p) return;
   const dpi = settings.dpi, q = settings.jpegQuality;
@@ -1458,25 +1475,14 @@ async function exportRasterized(opts, onProgress) {
   for (const p of pages) {
     const src = sources[p.srcIdx];
     try {
-      const page = await src.pdfjsDoc.getPage(p.pageIndex + 1);
-      const rotation = (page.rotate + p.rotation) % 360;            // 元PDFの回転＋ユーザー回転
-      const base = page.getViewport({ scale: 1, rotation });        // ポイント単位（回転込み）の寸法
-      let scale = preset.dpi / 72;                                  // 目標dpi（viewportはpt=1/72inch単位）
-      scale = Math.min(scale,
-        Math.sqrt(MAX_CANVAS_AREA / (base.width * base.height)),
-        MAX_CANVAS_EDGE / Math.max(base.width, base.height));
-      const vp = page.getViewport({ scale, rotation });
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.round(vp.width);
-      canvas.height = Math.round(vp.height);
-      const ctx = canvas.getContext('2d');
-      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height); // 透過→黒潰れ防止
-      await page.render({ canvasContext: ctx, viewport: vp }).promise;
-      const blob = await new Promise(r => canvas.toBlob(r, 'image/jpeg', preset.jpegQuality));
+      // dpi・回転・白背景・面積クランプは共通ヘルパーに集約（元PDFの回転＋ユーザー回転を焼き込む）
+      const { blob, page, base } = await renderPageToBlob(src.pdfjsDoc, p.pageIndex, {
+        rotation: p.rotation, dpi: preset.dpi, whiteBg: true,
+        type: 'image/jpeg', quality: preset.jpegQuality,
+      });
       const jpg = await out.embedJpg(new Uint8Array(await blob.arrayBuffer()));
       const newPage = out.addPage([base.width, base.height]);       // 紙寸法は元ページ（回転込み）を維持
       newPage.drawImage(jpg, { x: 0, y: 0, width: base.width, height: base.height });
-      canvas.width = 0; canvas.height = 0;                          // 即時解放
       // 埋め込みリンク（URL・メール）を保持（設定でONのときだけ）。失敗しても画像化ページ自体は壊さない
       if (opts.keepLinks) {
         try {
@@ -1775,9 +1781,7 @@ function neededScale(ref, w, h, placements, docMaxPageLongPt, dpi) {
     const needLong = docMaxPageLongPt / 72 * dpi;
     scale = Math.min(1, needLong / Math.max(w, h));
   }
-  return Math.min(scale,
-    Math.sqrt(MAX_CANVAS_AREA / (w * h)),
-    MAX_CANVAS_EDGE / Math.max(w, h));
+  return clampCanvasScale(scale, w, h);
 }
 
 // グレー/RGBのJPEG＝ブラウザで安全にデコードできる。従来どおり createImageBitmap で再圧縮。
@@ -1865,22 +1869,16 @@ async function recompressCmykViaPdfjs(doc, cmykTargets, placements, docMaxPageLo
   }
   try {
     for (const m of meta) {
-      let canvas = null;
       try {
-        const pg = await pdfjsDoc.getPage(m.pageNum);
-        const vp = pg.getViewport({ scale: 1 });          // ページ寸法＝出力寸法なのでscale=1
-        canvas = document.createElement('canvas');
-        canvas.width = Math.round(vp.width);
-        canvas.height = Math.round(vp.height);
-        const ctx = canvas.getContext('2d');
-        ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
-        await pg.render({ canvasContext: ctx, viewport: vp }).promise;   // pdf.jsが正しくCMYK→RGB
-        const blob = await new Promise(r => canvas.toBlob(r, 'image/jpeg', jpegQuality));
+        // ページ寸法＝出力寸法（neededScaleで事前クランプ済み）なのでscale=1・白背景でCMYK→RGB化
+        const { blob, width, height } = await renderPageToBlob(pdfjsDoc, m.pageNum - 1, {
+          whiteBg: true, type: 'image/jpeg', quality: jpegQuality,
+        });
         const next = new Uint8Array(await blob.arrayBuffer());
         if (next.length < m.origLen) {                    // 縮まなければ元のまま
           const newStream = doc.context.stream(next, {
             Type: 'XObject', Subtype: 'Image',
-            Width: canvas.width, Height: canvas.height,
+            Width: width, Height: height,
             ColorSpace: 'DeviceRGB', BitsPerComponent: 8, Filter: 'DCTDecode',
           });
           doc.context.assign(m.ref, newStream);
@@ -1888,7 +1886,6 @@ async function recompressCmykViaPdfjs(doc, cmykTargets, placements, docMaxPageLo
       } catch (e) {
         console.warn('CMYK画像の再圧縮スキップ:', e);
       } finally {
-        if (canvas) { canvas.width = 0; canvas.height = 0; }
         tick();
       }
     }
@@ -1906,7 +1903,7 @@ async function recompressImages(doc, preset, onProgress) {
     const s = pg.getSize();
     docMaxPageLongPt = Math.max(docMaxPageLongPt, s.width, s.height);
   }
-  if (!docMaxPageLongPt) docMaxPageLongPt = 841.89;                // 保険（A4長辺pt）
+  if (!docMaxPageLongPt) docMaxPageLongPt = A4_LONG_PT;            // 保険（A4長辺pt）
   const total = targets.length;
   let done = 0;
   const tick = () => { if (onProgress) onProgress(++done, total); };
@@ -2070,7 +2067,6 @@ function showResults(orig, out, lockState) {
   } else {
     resultReduce.textContent = '元より大きくなりました（この設定では小さくなりませんでした）';
   }
-  rasterNote.hidden = true; // 強力圧縮はPhase 3-3で実装済み（未対応注記は不要）
   // 発行版の結果表示（成功・失敗とも正直に伝える。要件§7.6）
   if (lockState === 'locked') {
     lockNote.className = 'lock-note ok';
@@ -2140,7 +2136,7 @@ async function renderPreview(bytes) {
     const doc = await pdfjsLib.getDocument({ data: bytes.slice() }).promise; // slice必須
     clearPreviewGrid();
     for (let i = 0; i < doc.numPages; i++) {
-      const url = await renderPdfThumb(doc, i, 0.4);
+      const url = await renderPdfThumb(doc, i, THUMB_SCALE);
       const cell = document.createElement('div');
       cell.className = 'preview-cell';
       cell.innerHTML = '<img src="' + url + '" alt=""><span class="preview-num">' + (i + 1) + '</span>';

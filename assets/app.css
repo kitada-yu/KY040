@@ -365,7 +365,11 @@ input[type=range].pv-zoom::-moz-range-track { background: #43464d; }
   font-weight: 600; transition: color .12s, background .12s;
 }
 .pv-mode-tab:hover:not(.active) { color: var(--deck-ink); }
-.pv-mode-tab.active { background: #43464d; color: var(--deck-ink); }
+.pv-mode-tab.active {
+  background: var(--accent);            /* 青 */
+  color: var(--on-accent);             /* 白 */
+  box-shadow: 0 2px 6px rgba(0,0,0,.3); /* 影で立体感 */
+}
 
 .pv-split { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 16px; padding: 0 18px; min-height: 0; }
 
@@ -402,11 +406,6 @@ input[type=range].pv-zoom::-moz-range-track { background: #43464d; }
   user-select: none; -webkit-user-select: none;
   transition: background .12s; z-index: 10;
 }
-.pv-mode-tab.active { 
-  background: var(--accent);           /* 青 */
-  color: var(--on-accent);             /* 白 */
-  box-shadow: 0 2px 6px rgba(0,0,0,.3); /* 影で立体感 */
-}
 .pv-overlay-grip {
   position: absolute; left: -23px; font-size: 30px; color: rgba(255,0,214,.95);
   font-weight: bold;
@@ -435,7 +434,6 @@ input[type=range].pv-zoom::-moz-range-track { background: #43464d; }
 /* pointer-events:none で画像自身のネイティブなドラッグ（ゴースト画像）を無効化し、パン操作を枠が受け取る */
 .pv-imgwrap img { display: block; height: auto; max-width: none; background: #fff; box-shadow: var(--shadow-paper); user-select: none; -webkit-user-drag: none; pointer-events: none; }
 .pv-imgwrap.loading { opacity: .5; }
-.pv-imgwrap .pv-empty { color: var(--deck-ink-2); font-size: var(--fs-body); padding: 1.5rem 0; }
 
 /* プレビュー生成中の進捗（読み込み中/変換中・v10）。スクロールに追従しないよう pv-pane 基準で重ねる */
 .pv-pane { position: relative; }
