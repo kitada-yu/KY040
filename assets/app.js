@@ -166,6 +166,7 @@ const settings = {
   stripInfo: true, rasterize: false, keepLinks: true, lock: true,
 };
 let lastExport = null; // { bytes, name }
+let busy = false;      // 書き出し／目標サイズ自動設定の実行中フラグ（設定変更・ページ編集・並行プレビューを抑止）
 
 const fileInput      = document.getElementById('fileInput');
 const resetBtn       = document.getElementById('resetBtn');
@@ -250,6 +251,31 @@ const filenameInput  = document.getElementById('filenameInput');
 const downloadFinalBtn = document.getElementById('downloadFinalBtn');
 const previewToggle  = document.getElementById('previewToggle');
 const previewGrid    = document.getElementById('previewGrid');
+
+/* ============================================================
+   実行中ロック（B: 書き出し・目標サイズ自動設定の最中は設定変更・ページ編集・
+   並行プレビューを止める。重い処理が同じ pdf.js ページを同時 render すると失敗し、
+   書き出し中に pages が変わると copiedByKey 不整合でクラッシュし得るため）
+   ============================================================ */
+const BUSY_CONTROLS = [dpiSlider, qSlider, rasterToggle, keepLinksToggle, stripToggle,
+                       lockToggle, targetSizeInput, sampleSel, fileInput, resetBtn];
+function setBusy(on) {
+  busy = on;
+  BUSY_CONTROLS.forEach(el => { if (el) el.disabled = on; });
+  presetChips.querySelectorAll('.chip').forEach(c => { c.disabled = on; });
+  document.body.classList.toggle('busy', on);   // file-label・グリッド操作をCSSで淡色化＆無効化
+  if (on) {
+    exportBtn.disabled = true;
+    autofitBtn.disabled = true;
+    if (pvPendingTimer) { clearTimeout(pvPendingTimer); pvPendingTimer = null; } // 予約中プレビューを保留
+  } else {
+    // 現在の pages/sources 状態から活性を再計算（失敗経路でも正しく復帰する）
+    exportBtn.disabled = !pages.length;
+    updateAutofitBtn();
+    resetBtn.disabled = sources.length === 0;
+    schedulePreview();   // busy中に握りつぶした分を1回だけ追い描画（署名一致なら no-op）
+  }
+}
 
 /* ============================================================
    読み込み（プロトタイプ流用: pdf.js には必ず bytes.slice() を渡す）
@@ -496,6 +522,7 @@ function renderGrid() {
 
 // カード内ボタン操作（回転・削除・▲▼）はイベント委譲で処理
 grid.addEventListener('click', (e) => {
+  if (busy) return;   // 書き出し/自動設定中はページ構成を変えさせない（B-2。copiedByKey不整合の防止）
   const btn = e.target.closest('button[data-action]');
   if (!btn) return;
   const key = btn.dataset.key;
@@ -536,6 +563,7 @@ const DRAG_THRESHOLD = 5; // px。これ未満はドラッグ扱いにしない�
 let drag = null;
 
 grid.addEventListener('pointerdown', (e) => {
+  if (busy) return;   // 書き出し/自動設定中はドラッグ並び替えを止める（B-2）
   const handle = e.target.closest('[data-role="handle"]');
   if (!handle) return;
   if (e.button != null && e.button !== 0) return; // 左ボタン/タッチのみ
@@ -960,7 +988,7 @@ async function renderRealSample(p, dpi, jpegQuality, onProgress) {
 
 async function runConvertedPreview() {
   pvPendingTimer = null;
-  if (!pages.length || previewTune.hidden) return;
+  if (busy || !pages.length || previewTune.hidden) return;   // 書き出し/自動設定中は描画しない（B-2。終了時に追い描画）
   if (pvRendering) { pvPendingTimer = setTimeout(runConvertedPreview, PREVIEW_RETRY_MS); return; } // 描画中は後で最新値で
   const p = pages[pvSampleIdx];
   if (!p) return;
@@ -1056,7 +1084,7 @@ let autofitProbes = 0;
 let autofitOverhead = null;   // 共有オーバーヘッド(bytes)の推定。null=未計測。ページ構成が変わると null に戻す
 
 function updateAutofitBtn() {
-  autofitBtn.disabled = autofitRunning || !(parseFloat(targetSizeInput.value) > 0) || !pages.length;
+  autofitBtn.disabled = busy || autofitRunning || !(parseFloat(targetSizeInput.value) > 0) || !pages.length;
 }
 
 function autofitStep() {   // 進捗バーを1目盛進める（試行回数ベースの概算表示）
@@ -1223,7 +1251,7 @@ function showAutofitResult(kind, html) {
 }
 
 async function runAutofit() {
-  if (autofitRunning || !pages.length) return;
+  if (busy || autofitRunning || !pages.length) return;
   const mb = parseFloat(targetSizeInput.value);
   if (!(mb > 0)) { showAutofitResult('fail', '目標サイズを正しく入力してください（例: 8）。'); return; }
   const targetBytes = mb * 1024 * 1024;
@@ -1235,7 +1263,7 @@ async function runAutofit() {
   }
   autofitRunning = true;
   autofitProbes = 0;
-  autofitBtn.disabled = true;
+  setBusy(true);            // 探索中は設定変更・ページ編集・書き出し・並行プレビューを止める（B-2）
   autofitResult.hidden = true;
   autofitProgress.hidden = false;
   autofitBar.style.width = '5%';
@@ -1269,7 +1297,7 @@ async function runAutofit() {
     clearStage('目標サイズの自動計算');
     autofitProgress.hidden = true;
     autofitRunning = false;
-    updateAutofitBtn();
+    setBusy(false);          // updateAutofitBtn/exportBtn/resetBtn の再計算＋追い描画を内包
   }
 }
 
@@ -1392,12 +1420,14 @@ pvOverlayHandle.addEventListener('pointerdown', (e) => {
   e.preventDefault();
   try { pvOverlayHandle.setPointerCapture(e.pointerId); } catch (_) {}
   const move = (ev) => setHandlePct(pctFromClientX(ev.clientX));
-  const up = () => {
+  const up = () => {   // pointercancel（タッチ中断・ブラウザ割込み）でも確実に解除しリスナ蓄積を防ぐ（B-4）
     pvOverlayHandle.removeEventListener('pointermove', move);
     pvOverlayHandle.removeEventListener('pointerup', up);
+    pvOverlayHandle.removeEventListener('pointercancel', up);
   };
   pvOverlayHandle.addEventListener('pointermove', move);
   pvOverlayHandle.addEventListener('pointerup', up);
+  pvOverlayHandle.addEventListener('pointercancel', up);
 });
 pvOverlayHandle.addEventListener('keydown', (e) => {
   if (e.key === 'ArrowLeft') setHandlePct(pvHandlePct - 5);
@@ -2043,8 +2073,11 @@ async function lockPdf(bytes) {
 }
 
 exportBtn.addEventListener('click', async () => {
-  if (!pages.length) return;
-  exportBtn.disabled = true;
+  if (busy || !pages.length) return;
+  // 書き出し中のトグル・スライダー操作が途中から混入しないよう設定を確定させる（B-1）。
+  // settings はフラットなプリミティブのみなのでシャローコピーで完全
+  const opts = { ...settings };
+  setBusy(true);            // 設定フォーム・ページ編集・並行プレビューを止める（B-2）
   results.hidden = true;
   // 初期は不定状態（画像枚数が確定してから recompressImages が「n/m枚処理中」に更新する）
   progressWrap.hidden = false;
@@ -2053,10 +2086,10 @@ exportBtn.addEventListener('click', async () => {
   markStage('書き出し');
   try {
     const origTotal = totalSourceBytes();
-    let bytes = await exportPdf(settings, (d, t) => showProgress(d, t));
+    let bytes = await exportPdf(opts, (d, t) => showProgress(d, t));
     // 発行版=編集ロック（要件§7.6）。失敗しても書き出し自体は成立させ、結果表示で正直に伝える
     let lockState = null; // null=OFF / 'locked'=ロック済み / 'failed'=かけられず通常のまま
-    if (settings.lock) {
+    if (opts.lock) {
       progressWrap.hidden = false;
       progressText.textContent = '編集ロックをかけています…';
       markStage('編集ロック');   // 書き出しの痕跡を上書き（この時点まで書き出しは成功）
@@ -2077,7 +2110,7 @@ exportBtn.addEventListener('click', async () => {
     alert('書き出しに失敗しました。ページ構成を確認してください。');
   } finally {
     clearStage('書き出し'); clearStage('編集ロック');   // どちらの段階で終わっても消す
-    exportBtn.disabled = pages.length === 0;
+    setBusy(false);          // 成功・失敗いずれでも操作を復帰
   }
 });
 
@@ -2153,6 +2186,7 @@ downloadFinalBtn.addEventListener('click', () => {
 });
 
 // 書き出し後プレビュー（要件§7.4）。出力bytesは slice() で pdf.js へ（要件§12）
+let previewRendering = false;   // 連打で renderPreview が二重起動しないためのガード（B-3）
 previewToggle.addEventListener('click', async () => {
   const expanded = previewToggle.getAttribute('aria-expanded') === 'true';
   if (expanded) {
@@ -2164,9 +2198,12 @@ previewToggle.addEventListener('click', async () => {
   previewToggle.setAttribute('aria-expanded', 'true');
   previewToggle.querySelector('.pv-label').textContent = 'プレビューを隠す';
   previewGrid.hidden = false;
-  if (!previewGrid.dataset.rendered && lastExport) {
-    await renderPreview(lastExport.bytes);
-    previewGrid.dataset.rendered = '1';
+  if (!previewGrid.dataset.rendered && lastExport && !previewRendering) {
+    previewRendering = true;
+    try {
+      await renderPreview(lastExport.bytes);
+      previewGrid.dataset.rendered = '1';
+    } finally { previewRendering = false; }
   }
 });
 
@@ -2218,7 +2255,7 @@ function fmtSize(bytes) {
    リセット（要件§5）
    ============================================================ */
 resetBtn.addEventListener('click', () => {
-  if (drag) return;
+  if (busy || drag) return;   // 実行中はリセットさせない（disabledと二重防御・B-2）
   // pdf.jsドキュメントを解放してから捨てる（従来は destroy せず破棄していた同族リーク）
   for (const s of sources) { try { if (s.pdfjsDoc) s.pdfjsDoc.destroy(); } catch (_) {} }
   sources = [];

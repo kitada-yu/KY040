@@ -91,6 +91,11 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 }
 .file-label:hover { background: var(--accent-strong); border-color: var(--accent-strong); }
 .file-label .ico svg, .ghost-btn .ico svg { width: 15px; height: 15px; display: block; }
+
+/* 実行中（書き出し・目標サイズ自動設定）は、input以外の操作起点も淡色化して無効化する（B-2） */
+body.busy .file-label,
+body.busy #grid .icon-btn,
+body.busy #grid .drag-handle { opacity: .5; pointer-events: none; }
 .ghost-btn {
   display: inline-flex; align-items: center; gap: 6px;
   padding: 8px 12px; font-size: var(--fs-body); color: var(--text-secondary);
