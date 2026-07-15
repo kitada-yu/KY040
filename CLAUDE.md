@@ -10,7 +10,7 @@
 
 ## 正本ドキュメント（矛盾を見つけたら実装せず報告すること）
 
-- `pdf_tool_requirements_v1.md` — 要件定義書v13。要件・確定文言（？ポップアップ解説/安全警告/正直さ注記）・受け入れ基準の正
+- `pdf_tool_requirements_v1.md` — 要件定義書v14。要件・確定文言（？ポップアップ解説/安全警告/正直さ注記）・受け入れ基準の正
 - `project/plans/2026-07-06_PDF編集圧縮ツール実装計画書.md` — 実装詳細（設計・コード断片・完了条件）の正
 - `claude_code_kickoff_prompt.md` — フェーズ定義・進め方・セットアップ手順
 - `handover-summary.md` — 残作業ダッシュボード。作業の区切りごとに必ず最新化する
@@ -63,6 +63,7 @@
 | プレビュー実物化（v10） | 強力圧縮OFF時のプレビューを実書き出しと同一処理に（文字くっきり・写真のみ劣化）＋読み込み中/変換中の進捗バー＋表示描画300dpi化 | 実装完了・構文チェックのみ（動作検証はすべてユーザー実施の方針・2026-07-13。ユーザー確認待ち） |
 | スライダー比較モード（v11） | プレビューに「重ねてスライダーで比較」モードを追加（左右比較と切替） | 実装完了（要件v11・§7.5⑤/受け入れ基準13） |
 | 目標サイズ自動設定＋解像度上限300dpi化（v12・Phase 3-4） | 目標容量(MB)を入れて「おまかせで設定」→段階探索（①OFFで100dpiまで→②強力圧縮ON 200→100dpi→③ON 100→72dpi、収まらなければ最小設定＋手動策案内）で解像度/強力圧縮を自動提案（JPEG品質75%固定・容量は目安）。あわせて画質スライダーの解像度上限を400→300dpiに変更 | 実装完了・自己検証（node --check PASS／ヘッドレスHTTPで初期化エラー0＝既知favicon404のみ・DPI上限300・？表示・ボタン活性）。**機能/実機はユーザー確認待ち**（要件v12・§4/§7.1/§7.5/§7.7/§11-14,15/§12） |
-| CMYK色反転修正 | 印刷用CMYK画像を含むPDFで、強力圧縮OFFの再圧縮が色反転する不具合を修正（原因＝`createImageBitmap`がCMYK JPEGを無言で反転／修正＝色数判定でCMYKだけpdf.js経路で正しくRGB化する`recompressCmykViaPdfjs`）。新規ライブラリ追加なし | 実装完了・検証済み（2026-07-14。Playwright: 真の原本描画と平均色一致 dist357→4.3・実シンポジウム45pサンプル maxDist0.6・CMYK圧縮動作・RGB回帰OK・node --check・最終レビューopus Ready to merge）。**色の最終目視はユーザー確認待ち**。計画書`project/plans/2026-07-14_CMYK画像の色反転修正_実装計画書.md`・ブランチ`fix/cmyk-color-inversion` |
+| CMYK色反転修正 | 印刷用CMYK画像を含むPDFで、強力圧縮OFFの再圧縮が色反転する不具合を修正（原因＝`createImageBitmap`がCMYK JPEGを無言で反転／修正＝色数判定でCMYKだけpdf.js経路で正しくRGB化する`recompressCmykViaPdfjs`）。新規ライブラリ追加なし | 実装完了・検証済み（2026-07-14。Playwright: 真の原本描画と平均色一致 dist357→4.3・実シンポジウム45pサンプル maxDist0.6・CMYK圧縮動作・RGB回帰OK・node --check・最終レビューopus Ready to merge）。**色の最終目視はユーザー確認待ち**。計画書`project/plans/2026-07-14_CMYK画像の色反転修正_実装計画書.md`。**修正はmainへ統合済み（ブランチ`fix/cmyk-color-inversion`は統合後に削除済み）** |
 | スマホ安定化（v13） | iPhone/iPad Safariで読み込み直後に「読み込みエラー→リセット」（メモリ枯渇によるタブ強制リロード）が起きる問題の対策。①サムネイルを可視カードのみ逐次生成（IntersectionObserver＋キュー） ②プレビューの署名ガード（同内容は再描画しない） ③モバイルは表示200dpi（`pointer: coarse`判定・書き出し品質は不変・`?pvdpi=`で強制可） ④サムネイルblob化＋解放 ⑤Canvas辺長4096pxガード ⑥クラッシュ痕跡表示（強制リロード後に「前回『○○』の処理中に…」の黄色帯） | 実装完了・自己検証済み（2026-07-15。Playwrightタッチエミュレート環境・写真主体20p/36.6MBで修正前後比較: 重い300dpi級描画38→2回・読み込み時サムネイル20→0回・原本描画21→1回、容量目安一致、回帰一式PASS・エラーは既知favicon404のみ）。**実機（iPhone/iPad Safari）はユーザー確認待ち**（要件v13・§7.5⑤/§11-16/§12） |
-| Phase 5 | Cloudflare Pagesデプロイ | 準備済み（HTML分割＋手順メモ `project/docs/2026-07-13_CloudflarePages配置準備.md`。実デプロイは未着手） |
+| Phase 5 | Cloudflare Pagesデプロイ | 準備済み（HTML分割＋手順メモ `project/docs/2026-07-13_CloudflarePages配置準備.md`＋`_headers`（CSP等）を用意。実デプロイは未着手） |
+| 全体監査改修（v14） | 機能追加なしの全体改修（ブランチ`fix/audit-2026-07-15`）。**脆弱性**=pdf.js CVE-2024-4367緩和（全getDocumentに`isEvalSupported:false`）・保持リンクのスキーム制限・DL名の制御文字除去・`_headers`(CSP等)追加＋インラインworker選択scriptをapp.js先頭へ移設。**メモリ**=ページ全削除ソースのtombstone解放（`pruneSources`）・docリーク修正。**競合**=書き出し/自動設定中の操作ロック（busy）＋設定スナップショット。**リファクタ**=Canvas描画の共通ヘルパー化(`renderPageToBlob`/`clampCanvasScale`)・定数化・デッドコード削除。**小修正**=書き出し失敗のインライン表示・a11y・favicon(404解消)。**ユーザー決定**=発行版既定ON・安全警告4→3件 | 実装完了・自己検証済み（2026-07-15。node --check＋Playwright/Chrome headless: 回帰基準の書き出しバイト数/画像寸法/CMYK平均色が改修前と一致・メモリtombstone・busyロック・CSP下のqpdf動作・file://スモーク・リンクallowlist・コンソールエラー0）。要件v14・handover#10。**実機/色・見た目の目視はユーザー確認待ち** |
