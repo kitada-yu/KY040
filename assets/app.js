@@ -560,7 +560,15 @@ function findNearestCard(x, y) {
    常時表示するのは安全警告4件のみ、サンプルページのライブプレビュー
    ============================================================ */
 const DPI_MIN = 72, DPI_MAX = 300, Q_MIN = 60, Q_MAX = 95; // スライダー範囲（要件v12: 上限を400→300に）
-const PREVIEW_RENDER_DPI = 300; // プレビュー表示用の描画解像度（原本・実物変換後とも。書き出し上限DPI_MAXとは別物・要件v10）
+// プレビュー表示用の描画解像度（原本・実物変換後とも。書き出し上限DPI_MAXとは別物・要件v10/v13）。
+// モバイル（主入力がタッチ＝メモリ控えめな端末。pointer:coarse は UA偽装iPadも拾い、
+// タッチ対応PCは主ポインタがマウスなので除外される）は200に抑える。
+// 落ちるのは画面に映す細かさだけで、変換処理・容量目安・書き出し品質は変わらない。
+// 検証用に ?pvdpi=NNN で強制可能（例: index.html?pvdpi=200）
+const _pvdpiForce = /[?&]pvdpi=(\d+)/.exec(location.search);
+const PREVIEW_RENDER_DPI = _pvdpiForce
+  ? Math.max(72, Math.min(300, +_pvdpiForce[1]))
+  : (window.matchMedia && window.matchMedia('(pointer: coarse)').matches ? 200 : 300);
 const LOW_DPI_WARN = 90;      // これ以下で低解像度の安全警告①（最小相当）
 const RASTER_LIGHT_DPI = 150; // 画像化＋これ未満で「文字が読みにくい」追加警告③
 // 目標サイズから自動設定（要件v12・Phase 3-4）のエスカレーション段階の解像度境界。
@@ -924,9 +932,13 @@ function updateEstimate(estTotal, sampleBytes) {
           + '" style="width:' + Math.min(100, pct) + '%"></span></span>'
         : '')
     + '<span class="pv-est-detail">' + detail + '</span>';
-  pvNote.textContent = settings.rasterize
+  // モバイル等で表示用解像度を抑えている場合はその旨を明示（書き出し品質は不変・要件v13）
+  const dpiNote = PREVIEW_RENDER_DPI < 300
+    ? '。なお、この端末では画面表示用の解像度を抑えています（書き出される実ファイルの品質には影響しません）' : '';
+  pvNote.textContent = (settings.rasterize
     ? '※強力圧縮ONの見え方・容量です（実際の書き出しとほぼ一致します）'
-    : '※実際の書き出しと同じ処理での見え方です（文字はくっきり残ります）。容量は実際に近い目安で、多少前後します';
+    : '※実際の書き出しと同じ処理での見え方です（文字はくっきり残ります）。容量は実際に近い目安で、多少前後します')
+    + dpiNote;
 }
 
 /* ============================================================
