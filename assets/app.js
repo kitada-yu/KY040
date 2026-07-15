@@ -273,7 +273,8 @@ fileInput.addEventListener('change', async (e) => {
       const bytes = new Uint8Array(buf);
       const srcIdx = sources.length;
       // detached ArrayBuffer 対策: pdf.js には複製を渡す（要件§12）
-      const pdfjsDoc = await pdfjsLib.getDocument({ data: bytes.slice() }).promise;
+      // isEvalSupported:false = 悪意あるPDFのフォント描画による任意JS実行(CVE-2024-4367)の緩和。全getDocumentに付与
+      const pdfjsDoc = await pdfjsLib.getDocument({ data: bytes.slice(), isEvalSupported: false }).promise;
       // 編集ロック済みPDF（本ツールの発行版を含む・オーナーパスワードのみの暗号化）は
       // pdf.jsでは開けてしまうが、書き出し時のpdf-lib読込で必ず失敗する。
       // 権限情報の有無で先に検出し、このファイルだけスキップする（要件§9・§7.6）
@@ -910,7 +911,7 @@ async function renderRealSample(p, dpi, jpegQuality, onProgress) {
   });
   const bytes = await oneDoc.save({ useObjectStreams: true });    // 書き出しと同じ構造圧縮
   if (onProgress) onProgress(0.85);                              // PDF生成完了→描画へ
-  const tmpDoc = await pdfjsLib.getDocument({ data: bytes.slice() }).promise; // §12: pdf.jsへは必ず複製を渡す
+  const tmpDoc = await pdfjsLib.getDocument({ data: bytes.slice(), isEvalSupported: false }).promise; // §12: 複製を渡す＋CVE-2024-4367緩和
   try {
     // 回転はPDFに焼き込み済みなので extraRotation=0。300dpi・PNG＝文字のくっきりさが正しく見える
     const res = await rasterizeSample(tmpDoc, 0, 0, PREVIEW_RENDER_DPI, 1, true);
@@ -1439,6 +1440,12 @@ async function exportPdf(opts, onProgress) {
   return bytes;
 }
 
+// リンク保持の許可スキーム（http/https/mailto のみ）。javascript:/data:/file: 等の
+// 悪性リンクを出力PDFに伝播させない（要件§9の安全側。スキーム前後の空白・大小文字は無視）。
+function isSafeLinkUrl(url) {
+  return typeof url === 'string' && /^\s*(https?|mailto):/i.test(url);
+}
+
 /* 画像化したページに /Link(URI) 注釈を貼り直す（URL・メールをクリック可能に保持）。
    links = [{ url, rect:[x1,y1,x2,y2] }]（rectはpdf-lib座標＝左下原点・pt）。
    context.obj は文字列をPDF名に変換するため、URI値だけは PDFString.of で明示する。 */
@@ -1490,6 +1497,7 @@ async function exportRasterized(opts, onProgress) {
           const links = [];
           for (const a of annots) {
             if (a.subtype !== 'Link' || !a.url) continue;           // 外部URI/mailtoのみ。内部リンク(dest)は対象外
+            if (!isSafeLinkUrl(a.url)) continue;                    // http/https/mailto以外（javascript:等）は保持しない
             const [vx1, vy1, vx2, vy2] = base.convertToViewportRectangle(a.rect); // 左上原点(pt)へ変換（回転込み）
             const x1 = Math.min(vx1, vx2), x2 = Math.max(vx1, vx2);
             const yTop = Math.min(vy1, vy2), yBot = Math.max(vy1, vy2);
@@ -1860,7 +1868,7 @@ async function recompressCmykViaPdfjs(doc, cmykTargets, placements, docMaxPageLo
       else emb.dict.delete(N('Decode'));                                           // 元は無し→embedJpgが付けた[1 0 1 0…]を除去
     }
     const miniBytes = await mini.save({ useObjectStreams: true });
-    pdfjsDoc = await pdfjsLib.getDocument({ data: miniBytes.slice() }).promise;    // §12: 複製を渡す
+    pdfjsDoc = await pdfjsLib.getDocument({ data: miniBytes.slice(), isEvalSupported: false }).promise; // §12: 複製を渡す＋CVE-2024-4367緩和
   } catch (e) {
     // 一括処理(flush/save/getDocument)の失敗は当該CMYK群を元のまま残し、書き出し全体は続行（要件§9）
     console.warn('CMYK一括処理スキップ（元のまま）:', e);
@@ -2094,6 +2102,8 @@ function showResults(orig, out, lockState) {
 downloadFinalBtn.addEventListener('click', () => {
   if (!lastExport) return;
   let name = (filenameInput.value || defaultOutName()).trim();
+  // 制御文字・パス区切りを除去（ダウンロード名の安全化）。拡張子は下で必ず付け直す
+  name = name.replace(/[\x00-\x1f\x7f/\\]/g, '').trim() || defaultOutName();
   name = name.replace(/\.pdf$/i, '') + '.pdf';
   const blob = new Blob([lastExport.bytes], { type: 'application/pdf' });
   const url = URL.createObjectURL(blob);
@@ -2133,7 +2143,7 @@ function clearPreviewGrid(html) {
 async function renderPreview(bytes) {
   clearPreviewGrid('<div class="preview-loading">プレビューを作成中…</div>');
   try {
-    const doc = await pdfjsLib.getDocument({ data: bytes.slice() }).promise; // slice必須
+    const doc = await pdfjsLib.getDocument({ data: bytes.slice(), isEvalSupported: false }).promise; // slice必須＋CVE-2024-4367緩和
     clearPreviewGrid();
     for (let i = 0; i < doc.numPages; i++) {
       const url = await renderPdfThumb(doc, i, THUMB_SCALE);
