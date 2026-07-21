@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>2つのPDFを交互に並べる</title>
+  <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+  <link rel="stylesheet" href="assets/app.css">
+</head>
+<body>
+  <header class="topbar">
+    <span class="brand-mark" aria-hidden="true">
+      <svg viewBox="0 0 32 32" width="24" height="24">
+        <rect width="32" height="32" rx="7" fill="#3b74b8"/>
+        <rect x="7"  y="7.5"  width="8" height="4.2" rx="1.3" fill="#dfe9f6"/>
+        <rect x="17" y="7.5"  width="8" height="4.2" rx="1.3" fill="#e9b264"/>
+        <rect x="7"  y="13.9" width="8" height="4.2" rx="1.3" fill="#e9b264"/>
+        <rect x="17" y="13.9" width="8" height="4.2" rx="1.3" fill="#dfe9f6"/>
+        <rect x="7"  y="20.3" width="8" height="4.2" rx="1.3" fill="#dfe9f6"/>
+        <rect x="17" y="20.3" width="8" height="4.2" rx="1.3" fill="#e9b264"/>
+      </svg>
+    </span>
+    <span class="brand-name">PDF 交互つづり</span>
+  </header>
+
+  <main class="stage">
+    <section class="intro">
+      <h1>2つのPDFを交互に並べる</h1>
+      <p class="lead">2つのPDFを、1ページずつ交互に差し込んで1つにまとめます。<br>
+        表面だけ・裏面だけのPDFを「表・裏・表・裏…」の順に綴じ直したいときに。</p>
+    </section>
+
+    <section class="sources" aria-label="2つのPDFを選ぶ">
+      <div class="source" data-src="A">
+        <div class="source-head">
+          <span class="tag tag-a">A</span>
+          <span class="source-role" id="roleA">先頭のPDF</span>
+        </div>
+        <label class="picker" id="pickerA">
+          <input type="file" id="fileA" accept="application/pdf" class="picker-input">
+          <span class="picker-glyph" aria-hidden="true">＋</span>
+          <span class="picker-body">
+            <span class="picker-title" id="titleA">A のPDFを選ぶ</span>
+            <span class="picker-sub" id="subA">クリックして選択</span>
+          </span>
+        </label>
+      </div>
+
+      <button type="button" class="swap" id="swapBtn" title="AとBの先頭を入れ替える">
+        <span class="swap-glyph" aria-hidden="true">⇄</span>
+        <span class="swap-label">入れ替え</span>
+      </button>
+
+      <div class="source" data-src="B">
+        <div class="source-head">
+          <span class="tag tag-b">B</span>
+          <span class="source-role" id="roleB">次のPDF</span>
+        </div>
+        <label class="picker" id="pickerB">
+          <input type="file" id="fileB" accept="application/pdf" class="picker-input">
+          <span class="picker-glyph" aria-hidden="true">＋</span>
+          <span class="picker-body">
+            <span class="picker-title" id="titleB">B のPDFを選ぶ</span>
+            <span class="picker-sub" id="subB">クリックして選択</span>
+          </span>
+        </label>
+      </div>
+    </section>
+
+    <section class="order" id="orderSection" hidden aria-label="でき上がりの順番">
+      <div class="order-head">
+        <span class="order-title">この順番でつなぎます</span>
+        <span class="order-summary" id="summary"></span>
+      </div>
+      <div class="strip" id="orderStrip"></div>
+      <p class="order-tail" id="orderTail" hidden></p>
+    </section>
+
+    <section class="action">
+      <button type="button" class="btn-primary" id="downloadBtn" disabled>交互に結合してダウンロード</button>
+      <p class="status" id="status" role="status" aria-live="polite">2つのPDFを選ぶと、でき上がりの順番が表示されます。</p>
+    </section>
+
+    <p class="privacy">アップロードは行いません。処理はこのブラウザの中だけで完結します。</p>
+  </main>
+
+  <script src="lib/pdf-lib.min.js"></script>
+  <script src="assets/app.js"></script>
+</body>
+</html>

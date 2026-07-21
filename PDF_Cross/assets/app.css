@@ -1,0 +1,275 @@
+/* =========================================================================
+   PDF 交互つづり  app.css
+   KY040 本体（v9 制作スタジオ風）のデザイントークンを継承。
+   本アプリ固有: 2つのソースを A=青 / B=琥珀 で色分けし、交互の並びを
+   「ジップ帯」(.strip) で見せるのを主役(signature)にする。
+   ========================================================================= */
+
+:root {
+  /* --- 継承: 操作面（明るい） --- */
+  --bg: #f2f2f0;
+  --surface-2: #ffffff;
+  --border: #e3e2de;
+  --border-strong: #c9c7c1;
+  --text-primary: #1b1c1e;
+  --text-secondary: #5c5d5f;
+  --text-muted: #8e8f90;
+  --accent: #3b74b8;
+  --accent-strong: #2e5d99;
+  --radius: 8px;
+
+  /* --- 状態色（継承） --- */
+  --danger-bg: #fbeceb; --danger-border: #eab8b4; --danger-text: #8a2b22;
+  --ok-text: #3f7d52;
+
+  /* --- 本アプリ固有: 2つのソースの色分け --- */
+  --src-a: #3b74b8;  --src-a-bg: #eaf1f9;  --src-a-border: #c4d8ef;
+  --src-b: #b8722a;  --src-b-bg: #fbf1e3;  --src-b-border: #eccea1;
+
+  /* --- フォントスケール（継承） --- */
+  --fs-title: 15px;
+  --fs-label: 13.5px;
+  --fs-body: 12.5px;
+  --fs-cap: 11px;
+
+  --on-accent: #ffffff;
+  --shadow-sm: 0 1px 3px rgba(0,0,0,0.05);
+  --shadow-pop: 0 10px 28px rgba(0,0,0,0.14);
+}
+
+* { box-sizing: border-box; }
+
+html, body { margin: 0; }
+
+body {
+  min-height: 100vh;
+  background: var(--bg);
+  color: var(--text-primary);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI",
+    "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif;
+  font-size: var(--fs-body);
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+}
+
+[hidden] { display: none !important; }
+
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* ----------------------------------------------------------------- topbar */
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 11px 20px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
+}
+.brand-mark { display: inline-flex; line-height: 0; }
+.brand-name {
+  font-size: var(--fs-title);
+  font-weight: 650;
+  letter-spacing: 0.01em;
+}
+
+/* ------------------------------------------------------------------ stage */
+.stage {
+  max-width: 780px;
+  margin: 0 auto;
+  padding: 34px 20px 56px;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+/* ------------------------------------------------------------------ intro */
+.intro h1 {
+  margin: 0 0 8px;
+  font-size: 26px;
+  font-weight: 680;
+  letter-spacing: -0.015em;
+  line-height: 1.25;
+}
+.lead {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-label);
+}
+
+/* ---------------------------------------------------------------- sources */
+.sources {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  gap: 14px;
+  align-items: stretch;
+}
+.source {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-sm);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.source-head { display: flex; align-items: center; gap: 8px; }
+.source-role { font-size: var(--fs-body); color: var(--text-secondary); }
+
+.tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px; height: 22px;
+  border-radius: 6px;
+  font-size: var(--fs-label);
+  font-weight: 700;
+  color: #fff;
+}
+.tag-a { background: var(--src-a); }
+.tag-b { background: var(--src-b); }
+
+/* picker: クリックでファイル選択 */
+.picker {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 16px 14px;
+  border: 1.5px dashed var(--border-strong);
+  border-radius: var(--radius);
+  background: #fbfbfa;
+  cursor: pointer;
+  transition: border-color .12s, background .12s;
+}
+.picker:hover { border-color: var(--accent); background: #f7f9fc; }
+.picker:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.picker-input {
+  position: absolute;
+  width: 1px; height: 1px;
+  opacity: 0;
+  overflow: hidden;
+}
+.picker-glyph {
+  flex: none;
+  width: 30px; height: 30px;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 50%;
+  background: var(--bg);
+  color: var(--text-muted);
+  font-size: 18px; line-height: 1;
+}
+.picker-body { display: flex; flex-direction: column; min-width: 0; }
+.picker-title {
+  font-size: var(--fs-label);
+  font-weight: 600;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.picker-sub { font-size: var(--fs-cap); color: var(--text-muted); }
+
+/* 読み込み済みの見た目（A / B で色分け） */
+.source[data-src="A"] .picker.is-loaded {
+  border-style: solid; border-color: var(--src-a-border); background: var(--src-a-bg);
+}
+.source[data-src="A"] .picker.is-loaded .picker-glyph { background: #fff; color: var(--src-a); }
+.source[data-src="B"] .picker.is-loaded {
+  border-style: solid; border-color: var(--src-b-border); background: var(--src-b-bg);
+}
+.source[data-src="B"] .picker.is-loaded .picker-glyph { background: #fff; color: var(--src-b); }
+.picker.is-error { border-style: solid; border-color: var(--danger-border); background: var(--danger-bg); }
+
+/* swap ボタン（AとBの間） */
+.swap {
+  align-self: center;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: border-color .12s, color .12s;
+}
+.swap:hover { border-color: var(--accent); color: var(--accent); }
+.swap-glyph { font-size: 18px; line-height: 1; }
+.swap-label { font-size: var(--fs-cap); }
+
+/* ------------------------------------------------------ order (signature) */
+.order {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-sm);
+  padding: 16px;
+}
+.order-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.order-title { font-size: var(--fs-label); font-weight: 650; }
+.order-summary { font-size: var(--fs-body); color: var(--text-secondary); }
+
+.strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: var(--fs-cap);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+.chip-a { background: var(--src-a-bg); color: var(--src-a); border-color: var(--src-a-border); }
+.chip-b { background: var(--src-b-bg); color: var(--src-b); border-color: var(--src-b-border); }
+.chip-more { background: transparent; color: var(--text-muted); border: none; font-weight: 500; }
+.order-tail { margin: 12px 0 0; font-size: var(--fs-cap); color: var(--text-muted); }
+
+/* ----------------------------------------------------------------- action */
+.action { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.btn-primary {
+  min-width: 280px;
+  padding: 13px 26px;
+  border: 1px solid var(--accent-strong);
+  border-radius: var(--radius);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: var(--fs-label);
+  font-weight: 650;
+  cursor: pointer;
+  transition: background .12s, opacity .12s;
+}
+.btn-primary:hover:not(:disabled) { background: var(--accent-strong); }
+.btn-primary:disabled { opacity: .5; cursor: not-allowed; }
+
+.status { margin: 0; text-align: center; font-size: var(--fs-body); color: var(--text-secondary); }
+.status.is-error { color: var(--danger-text); font-weight: 600; }
+.status.is-busy { color: var(--accent); font-weight: 600; }
+.status.is-ok { color: var(--ok-text); font-weight: 600; }
+
+.privacy { margin: 4px 0 0; text-align: center; font-size: var(--fs-cap); color: var(--text-muted); }
+
+/* ------------------------------------------------------------- responsive */
+@media (max-width: 640px) {
+  .sources { grid-template-columns: 1fr; }
+  .swap { flex-direction: row; gap: 6px; padding: 7px 12px; }
+  .swap-glyph { transform: rotate(90deg); }
+  .btn-primary { min-width: 0; width: 100%; }
+  .order-head { flex-direction: column; align-items: flex-start; gap: 2px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; }
+}
